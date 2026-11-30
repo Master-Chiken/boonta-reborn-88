@@ -105,6 +105,9 @@ volatile uint64_t g_probe_failure_expected __attribute__((used, aligned(8))) = 0
 volatile uint64_t g_probe_bench_full_ticks __attribute__((used, aligned(8))) = 0;
 volatile uint64_t g_probe_bench_validated_ticks __attribute__((used, aligned(8))) = 0;
 volatile uint64_t g_probe_bench_api_ticks __attribute__((used, aligned(8))) = 0;
+volatile uint64_t g_probe_bench_write_full_ticks __attribute__((used, aligned(8))) = 0;
+volatile uint64_t g_probe_bench_write_validated_ticks __attribute__((used, aligned(8))) = 0;
+volatile uint64_t g_probe_bench_write_api_ticks __attribute__((used, aligned(8))) = 0;
 volatile uint64_t g_probe_bench_sink __attribute__((used, aligned(8))) = 0;
 
 static void set_probe_stage(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
@@ -388,13 +391,26 @@ static int run_memory_benchmark_series(
         uint64_t value = 0;
         n64_segmented_result result;
 
-        if (mode == 0) {
-            result = n64_segmented_read(memory, guest_address, 4, &value);
-        } else if (mode == 1) {
-            result = n64_segmented_read_validated(
-                &handle->memory_snapshot, guest_address, 4, &value);
+        if (mode <= 2) {
+            if (mode == 0) {
+                result = n64_segmented_read(memory, guest_address, 4, &value);
+            } else if (mode == 1) {
+                result = n64_segmented_read_validated(
+                    &handle->memory_snapshot, guest_address, 4, &value);
+            } else {
+                result = n64_recomp_try_load(token, guest_address, 4, &value);
+            }
         } else {
-            result = n64_recomp_try_load(token, guest_address, 4, &value);
+            value = (uint64_t)(UINT32_C(0x9E3779B9) ^ i);
+            if (mode == 3) {
+                result = n64_segmented_write(
+                    memory, guest_address, 4, value);
+            } else if (mode == 4) {
+                result = n64_segmented_write_validated(
+                    &handle->memory_snapshot, guest_address, 4, value);
+            } else {
+                result = n64_recomp_try_store(token, guest_address, 4, value);
+            }
         }
 
         if (result != N64_SEGMENTED_OK) return 0;
@@ -412,46 +428,51 @@ static int run_memory_snapshot_benchmark(
     n64_recomp_memory_handle *handle,
     uint8_t *token)
 {
-    uint64_t totals[3] = {0, 0, 0};
+    uint64_t totals[6] = {0, 0, 0, 0, 0, 0};
     uint64_t combined_checksum = 0;
 
     if (!handle->memory_snapshot_valid) {
         return fail_u32("BENCH_SNAPSHOT_NOT_VALID", 0, 1);
     }
 
-    /* Warm each path before taking timings. */
-    for (unsigned mode = 0; mode < 3; ++mode) {
+    /* Warm each read and write path before taking timings. */
+    for (unsigned mode = 0; mode < 6; ++mode) {
         uint64_t warm_ticks;
         uint64_t warm_checksum;
         if (!run_memory_benchmark_series(
                 mode, memory, handle, token, &warm_ticks, &warm_checksum)) {
-            return fail_u32("BENCH_WARMUP_READ", mode, 0);
+            return fail_u32("BENCH_WARMUP_ACCESS", mode, 0);
         }
         combined_checksum ^= warm_checksum;
     }
 
     /* Rotate order to reduce systematic first/last-path timing bias. */
     for (unsigned round = 0; round < N64_MEMORY_BENCH_ROUNDS; ++round) {
-        for (unsigned slot = 0; slot < 3; ++slot) {
-            const unsigned mode = (round + slot) % 3;
+        for (unsigned slot = 0; slot < 6; ++slot) {
+            const unsigned mode = (round + slot) % 6;
             uint64_t elapsed_ticks;
             uint64_t checksum;
             if (!run_memory_benchmark_series(
                     mode, memory, handle, token, &elapsed_ticks, &checksum)) {
-                return fail_u32("BENCH_READ_STATUS", mode, 0);
+                return fail_u32("BENCH_ACCESS_STATUS", mode, 0);
             }
             totals[mode] += elapsed_ticks;
             combined_checksum ^= checksum + ((uint64_t)round << 32);
         }
     }
 
-    if (totals[0] == 0 || totals[1] == 0 || totals[2] == 0) {
-        return fail_u32("BENCH_ZERO_TICKS", 0, 1);
+    for (unsigned mode = 0; mode < 6; ++mode) {
+        if (totals[mode] == 0) {
+            return fail_u32("BENCH_ZERO_TICKS", mode, 1);
+        }
     }
 
     g_probe_bench_full_ticks = totals[0];
     g_probe_bench_validated_ticks = totals[1];
     g_probe_bench_api_ticks = totals[2];
+    g_probe_bench_write_full_ticks = totals[3];
+    g_probe_bench_write_validated_ticks = totals[4];
+    g_probe_bench_write_api_ticks = totals[5];
     g_probe_bench_sink = combined_checksum;
     __asm__ volatile("" ::: "memory");
     return 1;
