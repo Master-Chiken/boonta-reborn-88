@@ -121,6 +121,9 @@ def load_symbols(path: Path) -> dict[str, int]:
         "g_probe_bench_full_ticks",
         "g_probe_bench_validated_ticks",
         "g_probe_bench_api_ticks",
+        "g_probe_bench_write_full_ticks",
+        "g_probe_bench_write_validated_ticks",
+        "g_probe_bench_write_api_ticks",
         "g_probe_bench_sink",
     }
     missing = required - result.keys()
@@ -153,16 +156,27 @@ def report_memory_benchmark(rsp: RSPClient, symbols: dict[str, int]) -> None:
     full_ticks = read_u64(rsp, symbols["g_probe_bench_full_ticks"])
     validated_ticks = read_u64(rsp, symbols["g_probe_bench_validated_ticks"])
     api_ticks = read_u64(rsp, symbols["g_probe_bench_api_ticks"])
+    write_full_ticks = read_u64(rsp, symbols["g_probe_bench_write_full_ticks"])
+    write_validated_ticks = read_u64(rsp, symbols["g_probe_bench_write_validated_ticks"])
+    write_api_ticks = read_u64(rsp, symbols["g_probe_bench_write_api_ticks"])
     sink = read_u64(rsp, symbols["g_probe_bench_sink"])
-    if min(full_ticks, validated_ticks, api_ticks) <= 0:
+    durations = (
+        full_ticks,
+        validated_ticks,
+        api_ticks,
+        write_full_ticks,
+        write_validated_ticks,
+        write_api_ticks,
+    )
+    if min(durations) <= 0:
         raise RuntimeError(
             "PowerPC memory benchmark returned a zero duration: "
-            f"full={full_ticks}, validated={validated_ticks}, api={api_ticks}"
+            f"read={durations[:3]}, write={durations[3:]}"
         )
 
     samples = 32768 * 3
     print(
-        "RECOMP_PPC_MEMORY_BENCHMARK: "
+        "RECOMP_PPC_MEMORY_BENCHMARK_READ: "
         f"samples_per_path={samples} "
         f"full_validation_ticks={full_ticks} "
         f"validated_core_ticks={validated_ticks} "
@@ -170,12 +184,29 @@ def report_memory_benchmark(rsp: RSPClient, symbols: dict[str, int]) -> None:
         flush=True,
     )
     print(
-        "RECOMP_PPC_MEMORY_BENCHMARK_AVG: "
+        "RECOMP_PPC_MEMORY_BENCHMARK_READ_AVG: "
         f"full={full_ticks / samples:.3f} "
         f"validated_core={validated_ticks / samples:.3f} "
         f"checked_api={api_ticks / samples:.3f} ticks/access "
         f"core_speedup={full_ticks / validated_ticks:.2f}x "
-        f"api_speedup={full_ticks / api_ticks:.2f}x "
+        f"api_speedup={full_ticks / api_ticks:.2f}x",
+        flush=True,
+    )
+    print(
+        "RECOMP_PPC_MEMORY_BENCHMARK_WRITE: "
+        f"samples_per_path={samples} "
+        f"full_validation_ticks={write_full_ticks} "
+        f"validated_core_ticks={write_validated_ticks} "
+        f"checked_handle_api_ticks={write_api_ticks}",
+        flush=True,
+    )
+    print(
+        "RECOMP_PPC_MEMORY_BENCHMARK_WRITE_AVG: "
+        f"full={write_full_ticks / samples:.3f} "
+        f"validated_core={write_validated_ticks / samples:.3f} "
+        f"checked_api={write_api_ticks / samples:.3f} ticks/access "
+        f"core_speedup={write_full_ticks / write_validated_ticks:.2f}x "
+        f"api_speedup={write_full_ticks / write_api_ticks:.2f}x "
         f"checksum=0x{sink:016x}",
         flush=True,
     )
