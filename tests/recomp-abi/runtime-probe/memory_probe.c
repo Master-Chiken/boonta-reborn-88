@@ -364,12 +364,11 @@ static __attribute__((noinline, noipa)) int run_memory_probe(void) {
 
 /*
  * Microbenchmark modes:
- * 0 = standalone read, including full map validation on every access;
- * 1 = prevalidated scalar primitive used by the handle snapshot;
- * 2 = public status-returning handle API, including its wrapper overhead.
+ * 0..2 = read paths: full validation, prevalidated core, checked handle API;
+ * 3..5 = matching write paths in the same order.
  *
  * The empty asm memory clobber prevents the compiler from hoisting repeated
- * reads out of the loop. It emits no target instruction.
+ * reads/writes out of the loop. It emits no target instruction.
  */
 #define N64_MEMORY_BENCH_ITERATIONS UINT32_C(32768)
 #define N64_MEMORY_BENCH_ROUNDS UINT32_C(3)
