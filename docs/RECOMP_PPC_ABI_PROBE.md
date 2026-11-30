@@ -300,19 +300,22 @@ The opaque memory API now exposes `n64_recomp_copy_from_guest` and `n64_recomp_c
 The Dolphin probe verifies source and destination byte patterns, MMIO read rejection, ROM write rejection, backing-boundary rejection and the recorded error state. It also includes the exact `OSTask` layout from the pinned `N64ModernRuntime/ultramodern/include/ultramodern/ultra64.h`: the probe writes a synthetic task into guest RDRAM, resolves the full object through `N64_RECOMP_TO_PTR(OSTask, token, address)`, verifies its fields, then confirms that an `OSTask` beginning at the final backed byte is rejected rather than returning a truncated pointer.
 
 Run [#45892729669](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45892729669) passed host tests, GameCube/Wii cross-compilation, DOL linking and Dolphin execution. This is still a test adapter: it does not patch `osSpTaskStartGo_recomp` or prove that all runtime `TO_PTR` call sites have been migrated.
-### PowerPC snapshot microbenchmark — run 180
+### PowerPC snapshot read/write microbenchmark — run 185
 
-The synthetic DOL now measures three guest-memory read paths over the same 98,304 timed 32-bit reads, cycling across 64 aligned addresses in the 4 KiB test RDRAM backing. It rotates the order over three rounds and reports results through GDB at the final PASS marker:
+The synthetic DOL measures three guest-memory read paths and three write paths over 98,304 timed 32-bit accesses per path, cycling across 64 aligned addresses in the 4 KiB test RDRAM backing. It rotates the order over three rounds, warms each path once, and reports the result through GDB at the final PASS marker.
 
-| Path | Total PowerPC time-base ticks | Average ticks/read |
-|---|---:|---:|
-| Standalone `n64_segmented_read()` (full map validation each access) | 1,441,804 | 14.667 |
-| `n64_segmented_read_validated()` (prevalidated core) | 532,491 | 5.417 |
-| `n64_recomp_try_load()` (snapshot-backed checked API) | 557,067 | 5.667 |
+| Access | Path | Total PowerPC time-base ticks | Average ticks/access |
+|---|---|---:|---:|
+| Read | `n64_segmented_read()` (full map validation each access) | 1,449,998 | 14.750 |
+| Read | `n64_segmented_read_validated()` (prevalidated core) | 557,069 | 5.667 |
+| Read | `n64_recomp_try_load()` (snapshot-backed checked API) | 581,645 | 5.917 |
+| Write | `n64_segmented_write()` (full map validation each access) | 1,237,002 | 12.583 |
+| Write | `n64_segmented_write_validated()` (prevalidated core) | 335,883 | 3.417 |
+| Write | `n64_recomp_try_store()` (snapshot-backed checked API) | 360,459 | 3.667 |
 
-In this Dolphin 2512 GameCube-emulation run, the prevalidated core measured 2.71x faster than the full-validation helper, while the checked handle API measured 2.59x faster. The checked wrapper adds only a small amount over the prevalidated core in this test.
+In Dolphin 2512's GameCube emulation, the checked handle API measured 2.49x faster than full validation for reads and 3.43x faster for writes. The wrapper's overhead above the prevalidated scalar core is small in this test.
 
-Workflow [#46480829077](https://github.com/Master-Chiken/boonta-reborn-88/actions/runs/46480829077) passed host tests, GameCube/Wii cross-compilation, native DOL linking and Dolphin/GDB execution. The benchmark is deliberately narrow: it measures aligned u32 reads over a tiny synthetic backing. It says nothing about write traffic, unaligned MIPS operations, MMIO callbacks, concurrent guest threads, cache behavior on physical hardware, or end-to-end Racer frame time. Treat these numbers as comparative evidence for removing repeated map validation—not as GameCube/Wii hardware throughput or whole-game performance.
+Workflow [#46481494052](https://github.com/Master-Chiken/boonta-reborn-88/actions/runs/46481494052) passed host tests, GameCube/Wii cross-compilation, native DOL linking and Dolphin/GDB execution. This remains a narrow microbenchmark: aligned u32 accesses over a tiny synthetic backing. It does not measure unaligned MIPS operations, MMIO callbacks, concurrent guest threads, cache behavior on physical hardware, actual Racer code or end-to-end frame time. Treat these numbers only as comparative evidence for removing repeated map validation—not as GameCube/Wii hardware throughput or whole-game performance.
 
 ### Still not integrated or proven
 
