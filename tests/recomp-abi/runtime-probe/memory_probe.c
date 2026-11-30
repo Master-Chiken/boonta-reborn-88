@@ -7,6 +7,7 @@
  * Dolphin's built-in GDB stub, avoiding reliance on the optional EXI debug UART.
  */
 #include <gccore.h>
+#include <ogc/lwp_watchdog.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -99,6 +100,12 @@ volatile uint32_t g_probe_failure_code __attribute__((used, aligned(4))) = 0;
 volatile uint8_t g_probe_failure_label[24] __attribute__((used, aligned(4))) = {0};
 volatile uint64_t g_probe_failure_actual __attribute__((used, aligned(8))) = 0;
 volatile uint64_t g_probe_failure_expected __attribute__((used, aligned(8))) = 0;
+
+/* GDB-readable synthetic timing comparison, in PowerPC time-base ticks. */
+volatile uint64_t g_probe_bench_full_ticks __attribute__((used, aligned(8))) = 0;
+volatile uint64_t g_probe_bench_validated_ticks __attribute__((used, aligned(8))) = 0;
+volatile uint64_t g_probe_bench_api_ticks __attribute__((used, aligned(8))) = 0;
+volatile uint64_t g_probe_bench_sink __attribute__((used, aligned(8))) = 0;
 
 static void set_probe_stage(uint8_t a, uint8_t b, uint8_t c, uint8_t d) {
     g_probe_stage[0] = a;
@@ -349,6 +356,104 @@ static __attribute__((noinline, noipa)) int run_memory_probe(void) {
         CHECK_U64("SDR", n64_be_read_u64(test_rdram, 40), sdr_expected[lane]);
     }
 
+    return 1;
+}
+
+/*
+ * Microbenchmark modes:
+ * 0 = standalone read, including full map validation on every access;
+ * 1 = prevalidated scalar primitive used by the handle snapshot;
+ * 2 = public status-returning handle API, including its wrapper overhead.
+ *
+ * The empty asm memory clobber prevents the compiler from hoisting repeated
+ * reads out of the loop. It emits no target instruction.
+ */
+#define N64_MEMORY_BENCH_ITERATIONS UINT32_C(32768)
+#define N64_MEMORY_BENCH_ROUNDS UINT32_C(3)
+
+static int run_memory_benchmark_series(
+    unsigned mode,
+    n64_segmented_memory *memory,
+    n64_recomp_memory_handle *handle,
+    uint8_t *token,
+    uint64_t *elapsed_ticks,
+    uint64_t *checksum)
+{
+    const uint64_t start = gettime();
+    uint64_t sum = 0;
+
+    for (uint32_t i = 0; i < N64_MEMORY_BENCH_ITERATIONS; ++i) {
+        const uint64_t guest_address =
+            UINT64_C(0xFFFFFFFF80000040) + (uint64_t)((i & 63u) << 2);
+        uint64_t value = 0;
+        n64_segmented_result result;
+
+        if (mode == 0) {
+            result = n64_segmented_read(memory, guest_address, 4, &value);
+        } else if (mode == 1) {
+            result = n64_segmented_read_validated(
+                &handle->memory_snapshot, guest_address, 4, &value);
+        } else {
+            result = n64_recomp_try_load(token, guest_address, 4, &value);
+        }
+
+        if (result != N64_SEGMENTED_OK) return 0;
+        sum += value ^ (uint64_t)i;
+        __asm__ volatile("" : "+r"(value) : : "memory");
+    }
+
+    *elapsed_ticks = gettime() - start;
+    *checksum = sum;
+    return 1;
+}
+
+static int run_memory_snapshot_benchmark(
+    n64_segmented_memory *memory,
+    n64_recomp_memory_handle *handle,
+    uint8_t *token)
+{
+    uint64_t totals[3] = {0, 0, 0};
+    uint64_t combined_checksum = 0;
+
+    if (!handle->memory_snapshot_valid) {
+        return fail_u32("BENCH_SNAPSHOT_NOT_VALID", 0, 1);
+    }
+
+    /* Warm each path before taking timings. */
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        uint64_t warm_ticks;
+        uint64_t warm_checksum;
+        if (!run_memory_benchmark_series(
+                mode, memory, handle, token, &warm_ticks, &warm_checksum)) {
+            return fail_u32("BENCH_WARMUP_READ", mode, 0);
+        }
+        combined_checksum ^= warm_checksum;
+    }
+
+    /* Rotate order to reduce systematic first/last-path timing bias. */
+    for (unsigned round = 0; round < N64_MEMORY_BENCH_ROUNDS; ++round) {
+        for (unsigned slot = 0; slot < 3; ++slot) {
+            const unsigned mode = (round + slot) % 3;
+            uint64_t elapsed_ticks;
+            uint64_t checksum;
+            if (!run_memory_benchmark_series(
+                    mode, memory, handle, token, &elapsed_ticks, &checksum)) {
+                return fail_u32("BENCH_READ_STATUS", mode, 0);
+            }
+            totals[mode] += elapsed_ticks;
+            combined_checksum ^= checksum + ((uint64_t)round << 32);
+        }
+    }
+
+    if (totals[0] == 0 || totals[1] == 0 || totals[2] == 0) {
+        return fail_u32("BENCH_ZERO_TICKS", 0, 1);
+    }
+
+    g_probe_bench_full_ticks = totals[0];
+    g_probe_bench_validated_ticks = totals[1];
+    g_probe_bench_api_ticks = totals[2];
+    g_probe_bench_sink = combined_checksum;
+    __asm__ volatile("" ::: "memory");
     return 1;
 }
 
@@ -689,6 +794,10 @@ static __attribute__((noinline, noipa)) int run_segmented_probe(void) {
     CHECK_SEGMENTED("SEG_NONCANONICAL",
         n64_segmented_read(&memory, UINT64_C(0x0000000080000000), 4, &value),
         N64_SEGMENTED_NONCANONICAL_ADDRESS);
+
+    if (!run_memory_snapshot_benchmark(&memory, &opaque_handle, rdram_token)) {
+        return 0;
+    }
 
     return 1;
 }
