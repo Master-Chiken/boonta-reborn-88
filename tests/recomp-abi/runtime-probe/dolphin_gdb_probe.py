@@ -118,6 +118,10 @@ def load_symbols(path: Path) -> dict[str, int]:
         "probe_start_marker",
         "probe_pass_marker",
         "probe_fail_marker",
+        "g_probe_bench_full_ticks",
+        "g_probe_bench_validated_ticks",
+        "g_probe_bench_api_ticks",
+        "g_probe_bench_sink",
     }
     missing = required - result.keys()
     if missing:
@@ -139,6 +143,42 @@ def read_memory(rsp: RSPClient, address: int, size: int) -> bytes:
             f"Short memory reply at 0x{address:08x}: {len(data)} bytes, expected {size}"
         )
     return data
+
+
+def read_u64(rsp: RSPClient, address: int) -> int:
+    return int.from_bytes(read_memory(rsp, address, 8), "big")
+
+
+def report_memory_benchmark(rsp: RSPClient, symbols: dict[str, int]) -> None:
+    full_ticks = read_u64(rsp, symbols["g_probe_bench_full_ticks"])
+    validated_ticks = read_u64(rsp, symbols["g_probe_bench_validated_ticks"])
+    api_ticks = read_u64(rsp, symbols["g_probe_bench_api_ticks"])
+    sink = read_u64(rsp, symbols["g_probe_bench_sink"])
+    if min(full_ticks, validated_ticks, api_ticks) <= 0:
+        raise RuntimeError(
+            "PowerPC memory benchmark returned a zero duration: "
+            f"full={full_ticks}, validated={validated_ticks}, api={api_ticks}"
+        )
+
+    samples = 32768 * 3
+    print(
+        "RECOMP_PPC_MEMORY_BENCHMARK: "
+        f"samples_per_path={samples} "
+        f"full_validation_ticks={full_ticks} "
+        f"validated_core_ticks={validated_ticks} "
+        f"checked_handle_api_ticks={api_ticks}",
+        flush=True,
+    )
+    print(
+        "RECOMP_PPC_MEMORY_BENCHMARK_AVG: "
+        f"full={full_ticks / samples:.3f} "
+        f"validated_core={validated_ticks / samples:.3f} "
+        f"checked_api={api_ticks / samples:.3f} ticks/access "
+        f"core_speedup={full_ticks / validated_ticks:.2f}x "
+        f"api_speedup={full_ticks / api_ticks:.2f}x "
+        f"checksum=0x{sink:016x}",
+        flush=True,
+    )
 
 
 def nearest_text_symbol(symbols: dict[str, int], address: int) -> tuple[str, int] | None:
@@ -300,6 +340,7 @@ def main() -> int:
                     "RECOMP_PPC_MEMORY_PROBE:PASS (guest reached pass marker)",
                     flush=True,
                 )
+                report_memory_benchmark(rsp, symbols)
                 return 0
 
             print(
@@ -317,6 +358,7 @@ def main() -> int:
                     f"RECOMP_PPC_MEMORY_PROBE:PASS (software breakpoint at 0x{pc:08x})",
                     flush=True,
                 )
+                report_memory_benchmark(rsp, symbols)
                 return 0
 
             print(
