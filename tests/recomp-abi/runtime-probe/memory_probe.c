@@ -666,7 +666,7 @@ static __attribute__((noinline, noipa)) int run_segmented_probe(void) {
             rdram_token, UINT64_C(0xFFFFFFFF80000060),
             guest_copy, sizeof(guest_copy)),
         N64_SEGMENTED_OK);
-    if (memcmp(guest_copy, "\x11\x22\x33\x44", sizeof(guest_copy)) != 0) {
+    if (memcmp(guest_copy, expected_guest_copy, sizeof(guest_copy)) != 0) {
         return fail_u32("CTX_COPY_FROM_BYTES", guest_copy[0], UINT8_C(0x11));
     }
     CHECK_SEGMENTED("CTX_COPY_TO_GUEST",
@@ -708,7 +708,7 @@ static __attribute__((noinline, noipa)) int run_segmented_probe(void) {
             rdram_token, UINT64_C(0xFFFFFFFF80000060),
             guest_copy, sizeof(guest_copy)),
         N64_SEGMENTED_OK);
-    if (memcmp(guest_copy, "\\x11\\x22\\x33\\x44", sizeof(guest_copy)) != 0) {
+    if (memcmp(guest_copy, expected_guest_copy, sizeof(guest_copy)) != 0) {
         return fail_u32("CTX_TRY_COPY_FROM_BYTES", guest_copy[0], UINT8_C(0x11));
     }
     CHECK_SEGMENTED("CTX_TRY_COPY_FROM_NO_STICKY_ERROR",
