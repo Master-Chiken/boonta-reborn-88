@@ -537,6 +537,74 @@ static inline n64_segmented_result n64_recomp_copy_to_guest(
 }
 
 /*
+ * Status-returning raw-span copies for callers that may share a memory handle
+ * across guest threads. These functions return each access result directly
+ * and notify the configured fault observer without writing the legacy shared
+ * last_error field. The observer and backing buffers must themselves obey the
+ * caller's thread-safety/lifetime contract.
+ *
+ * The complete span is resolved before memmove, so a failed range check leaves
+ * the destination (for copy-from) or guest backing (for copy-to) untouched.
+ */
+static inline n64_segmented_result n64_recomp_try_copy_from_guest(
+    uint8_t *token,
+    uint64_t guest_address,
+    void *destination,
+    size_t length)
+{
+    n64_recomp_memory_handle *handle = n64_recomp_memory_from_token(token);
+    uint8_t *source = NULL;
+    n64_segmented_result result;
+
+    if (handle == NULL || n64_recomp_memory_map(handle) == NULL ||
+        destination == NULL || length == 0) {
+        result = N64_SEGMENTED_INVALID_ARGUMENT;
+    } else {
+        result = n64_recomp_memory_host_pointer(
+            handle, guest_address, length,
+            N64_SEGMENTED_ACCESS_READ, &source);
+    }
+
+    if (result != N64_SEGMENTED_OK) {
+        n64_recomp_memory_notify_fault(
+            handle, result, guest_address, length, N64_SEGMENTED_ACCESS_READ);
+        return result;
+    }
+
+    memmove(destination, source, length);
+    return N64_SEGMENTED_OK;
+}
+
+static inline n64_segmented_result n64_recomp_try_copy_to_guest(
+    uint8_t *token,
+    uint64_t guest_address,
+    const void *source,
+    size_t length)
+{
+    n64_recomp_memory_handle *handle = n64_recomp_memory_from_token(token);
+    uint8_t *destination = NULL;
+    n64_segmented_result result;
+
+    if (handle == NULL || n64_recomp_memory_map(handle) == NULL ||
+        source == NULL || length == 0) {
+        result = N64_SEGMENTED_INVALID_ARGUMENT;
+    } else {
+        result = n64_recomp_memory_host_pointer(
+            handle, guest_address, length,
+            N64_SEGMENTED_ACCESS_WRITE, &destination);
+    }
+
+    if (result != N64_SEGMENTED_OK) {
+        n64_recomp_memory_notify_fault(
+            handle, result, guest_address, length, N64_SEGMENTED_ACCESS_WRITE);
+        return result;
+    }
+
+    memmove(destination, source, length);
+    return N64_SEGMENTED_OK;
+}
+
+/*
  * RAM-only equivalent of TO_PTR. The caller must supply the complete object
  * size. The void form is intentionally separate because sizeof(void) is not
  * portable and callers such as free() only need to validate the first byte.
