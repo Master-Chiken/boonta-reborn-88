@@ -694,6 +694,54 @@ static __attribute__((noinline, noipa)) int run_segmented_probe(void) {
         N64_SEGMENTED_RANGE_CROSSES_REGION);
     n64_recomp_memory_clear_error(rdram_token);
 
+    /*
+     * The status-returning copy variants keep the shared sticky error slot
+     * untouched on success and failure, on the native big-endian PPC target.
+     */
+    opaque_handle.last_error = N64_SEGMENTED_READ_ONLY;
+    memset(guest_copy, 0, sizeof(guest_copy));
+    CHECK_SEGMENTED("CTX_TRY_COPY_FROM_GUEST",
+        n64_recomp_try_copy_from_guest(
+            rdram_token, UINT64_C(0xFFFFFFFF80000060),
+            guest_copy, sizeof(guest_copy)),
+        N64_SEGMENTED_OK);
+    if (memcmp(guest_copy, "\\x11\\x22\\x33\\x44", sizeof(guest_copy)) != 0) {
+        return fail_u32("CTX_TRY_COPY_FROM_BYTES", guest_copy[0], UINT8_C(0x11));
+    }
+    CHECK_SEGMENTED("CTX_TRY_COPY_FROM_NO_STICKY_ERROR",
+        n64_recomp_memory_last_error(rdram_token), N64_SEGMENTED_READ_ONLY);
+
+    memset(guest_copy, UINT8_C(0xCC), sizeof(guest_copy));
+    CHECK_SEGMENTED("CTX_TRY_COPY_FROM_CROSS_REJECT",
+        n64_recomp_try_copy_from_guest(
+            rdram_token, UINT64_C(0xFFFFFFFF80000FFF),
+            guest_copy, 2),
+        N64_SEGMENTED_RANGE_CROSSES_REGION);
+    CHECK_U32("CTX_TRY_COPY_FROM_DESTINATION_UNCHANGED",
+        guest_copy[0], UINT8_C(0xCC));
+    CHECK_SEGMENTED("CTX_TRY_COPY_FROM_FAILURE_NO_STICKY_ERROR",
+        n64_recomp_memory_last_error(rdram_token), N64_SEGMENTED_READ_ONLY);
+
+    CHECK_SEGMENTED("CTX_TRY_COPY_TO_GUEST",
+        n64_recomp_try_copy_to_guest(
+            rdram_token, UINT64_C(0xFFFFFFFF80000070),
+            copy_source, sizeof(copy_source)),
+        N64_SEGMENTED_OK);
+    if (memcmp(segmented_rdram + 0x70, copy_source, sizeof(copy_source)) != 0) {
+        return fail_u32("CTX_TRY_COPY_TO_BYTES", segmented_rdram[0x70], copy_source[0]);
+    }
+    CHECK_SEGMENTED("CTX_TRY_COPY_TO_NO_STICKY_ERROR",
+        n64_recomp_memory_last_error(rdram_token), N64_SEGMENTED_READ_ONLY);
+
+    CHECK_SEGMENTED("CTX_TRY_COPY_TO_ROM_REJECT",
+        n64_recomp_try_copy_to_guest(
+            rdram_token, UINT64_C(0xFFFFFFFFB0000000),
+            copy_source, sizeof(copy_source)),
+        N64_SEGMENTED_READ_ONLY);
+    CHECK_SEGMENTED("CTX_TRY_COPY_TO_FAILURE_NO_STICKY_ERROR",
+        n64_recomp_memory_last_error(rdram_token), N64_SEGMENTED_READ_ONLY);
+    n64_recomp_memory_clear_error(rdram_token);
+
     CHECK_SEGMENTED("SEG_RDRAM_WRITE",
         n64_segmented_write(&memory, UINT64_C(0xFFFFFFFF80000040), 4,
                             UINT32_C(0x12345678)),
