@@ -145,6 +145,10 @@ int main(void)
     uint64_t try_value;
     uint32_t try_word;
     int8_t try_signed_byte;
+    uint8_t try_copy[4];
+    const uint8_t try_copy_source[4] = {
+        UINT8_C(0xA5), UINT8_C(0x5A), UINT8_C(0xC3), UINT8_C(0x3C)
+    };
     guest_object *object;
     n64_segmented_memory misaligned_memory;
     n64_recomp_memory_handle misaligned_handle;
@@ -359,6 +363,44 @@ int main(void)
                token, N64_ADDR(0x80000200), sizeof(guest_object), 3) == NULL);
     assert(n64_recomp_memory_last_error(token) ==
            N64_SEGMENTED_INVALID_ARGUMENT);
+    n64_recomp_memory_clear_error(token);
+
+    /*
+     * Status-returning span copies must not touch the legacy shared error
+     * slot. Their whole-span validation also leaves the caller's destination
+     * unchanged when the guest range is invalid.
+     */
+    memcpy(rdram + 0x300, "\\x11\\x22\\x33\\x44", 4);
+    memset(try_copy, 0, sizeof(try_copy));
+    handle.last_error = N64_SEGMENTED_READ_ONLY;
+    assert(n64_recomp_try_copy_from_guest(
+               token, N64_ADDR(0x80000300), try_copy, sizeof(try_copy)) ==
+           N64_SEGMENTED_OK);
+    assert(memcmp(try_copy, "\\x11\\x22\\x33\\x44", 4) == 0);
+    assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_READ_ONLY);
+
+    memset(try_copy, 0xCC, sizeof(try_copy));
+    assert(n64_recomp_try_copy_from_guest(
+               token, N64_ADDR(0x80003FFF), try_copy, 2) ==
+           N64_SEGMENTED_RANGE_CROSSES_REGION);
+    assert(try_copy[0] == UINT8_C(0xCC) && try_copy[1] == UINT8_C(0xCC));
+    assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_READ_ONLY);
+
+    assert(n64_recomp_try_copy_to_guest(
+               token, N64_ADDR(0x80000310),
+               try_copy_source, sizeof(try_copy_source)) == N64_SEGMENTED_OK);
+    assert(memcmp(rdram + 0x310, try_copy_source, sizeof(try_copy_source)) == 0);
+    assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_READ_ONLY);
+
+    assert(n64_recomp_try_copy_to_guest(
+               token, N64_ADDR(0xB0000000),
+               try_copy_source, sizeof(try_copy_source)) ==
+           N64_SEGMENTED_READ_ONLY);
+    assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_READ_ONLY);
+    assert(n64_recomp_try_copy_from_guest(
+               token, N64_ADDR(0x80000300), NULL, sizeof(try_copy)) ==
+           N64_SEGMENTED_INVALID_ARGUMENT);
+    assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_READ_ONLY);
     n64_recomp_memory_clear_error(token);
 
     /* MMIO is accessed by the typed callback, never converted into a C pointer. */
