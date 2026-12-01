@@ -149,6 +149,9 @@ int main(void)
     const uint8_t try_copy_source[4] = {
         UINT8_C(0xA5), UINT8_C(0x5A), UINT8_C(0xC3), UINT8_C(0x3C)
     };
+    const uint8_t try_copy_expected[4] = {
+        UINT8_C(0x11), UINT8_C(0x22), UINT8_C(0x33), UINT8_C(0x44)
+    };
     guest_object *object;
     n64_segmented_memory misaligned_memory;
     n64_recomp_memory_handle misaligned_handle;
