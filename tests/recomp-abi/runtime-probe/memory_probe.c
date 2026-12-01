@@ -492,6 +492,9 @@ static __attribute__((noinline, noipa)) int run_segmented_probe(void) {
     const uint8_t copy_source[4] = {
         UINT8_C(0xA5), UINT8_C(0x5A), UINT8_C(0xC3), UINT8_C(0x3C)
     };
+    const uint8_t expected_guest_copy[4] = {
+        UINT8_C(0x11), UINT8_C(0x22), UINT8_C(0x33), UINT8_C(0x44)
+    };
 
     memset(&memory, 0, sizeof(memory));
     memset(&callbacks, 0, sizeof(callbacks));
