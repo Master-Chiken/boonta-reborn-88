@@ -373,13 +373,13 @@ int main(void)
      * slot. Their whole-span validation also leaves the caller's destination
      * unchanged when the guest range is invalid.
      */
-    memcpy(rdram + 0x300, "\\x11\\x22\\x33\\x44", 4);
+    memcpy(rdram + 0x300, try_copy_expected, sizeof(try_copy_expected));
     memset(try_copy, 0, sizeof(try_copy));
     handle.last_error = N64_SEGMENTED_READ_ONLY;
     assert(n64_recomp_try_copy_from_guest(
                token, N64_ADDR(0x80000300), try_copy, sizeof(try_copy)) ==
            N64_SEGMENTED_OK);
-    assert(memcmp(try_copy, "\\x11\\x22\\x33\\x44", 4) == 0);
+    assert(memcmp(try_copy, try_copy_expected, sizeof(try_copy_expected)) == 0);
     assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_READ_ONLY);
 
     memset(try_copy, 0xCC, sizeof(try_copy));
