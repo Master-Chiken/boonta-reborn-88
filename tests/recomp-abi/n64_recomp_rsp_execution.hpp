@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 enum class n64_recomp_rsp_execution_status : std::uint8_t {
     completed,
@@ -119,5 +120,28 @@ private:
     std::size_t width_;
     n64_segmented_access access_;
 };
+
+
+/*
+ * Execute one RSP ucode callback under a fault scope and classify its return.
+ * This wrapper makes it harder for a worker integration to forget the
+ * per-task observer frame or the post-ucode fault check.
+ */
+template <typename UcodeCallable>
+auto n64_recomp_rsp_execute_with_fault_scope(
+    const std::uint8_t *token,
+    UcodeCallable &&ucode_callable,
+    decltype(std::forward<UcodeCallable>(ucode_callable)()) normal_completion_reason)
+    -> n64_recomp_rsp_execution_result<
+        decltype(std::forward<UcodeCallable>(ucode_callable)())>
+{
+    using ExitReason =
+        decltype(std::forward<UcodeCallable>(ucode_callable)());
+
+    n64_recomp_rsp_fault_scope scope(token);
+    const ExitReason ucode_reason =
+        std::forward<UcodeCallable>(ucode_callable)();
+    return scope.finish(ucode_reason, normal_completion_reason);
+}
 
 #endif

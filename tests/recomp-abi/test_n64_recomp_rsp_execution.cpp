@@ -42,9 +42,10 @@ int main()
      * A normal Broke return without a memory fault is successful completion.
      */
     {
-        n64_recomp_rsp_fault_scope scope(token);
-        const auto result = scope.finish(
-            fake_rsp_exit_reason::broke, fake_rsp_exit_reason::broke);
+        const auto result = n64_recomp_rsp_execute_with_fault_scope(
+            token,
+            [] { return fake_rsp_exit_reason::broke; },
+            fake_rsp_exit_reason::broke);
         assert(result.status == n64_recomp_rsp_execution_status::completed);
         assert(result.memory_result == N64_SEGMENTED_OK);
     }
@@ -54,21 +55,27 @@ int main()
      * for successful task completion.
      */
     {
-        n64_recomp_rsp_fault_scope scope(token);
         std::uint8_t value = UINT8_C(0x5A);
-        const n64_segmented_result access = n64_recomp_try_load_u8(
-            token, n64_segmented_sign_extend(UINT32_C(0x80000100)), &value);
-        assert(access == N64_SEGMENTED_UNMAPPED_ADDRESS);
+        n64_segmented_result first_access = N64_SEGMENTED_OK;
+        n64_segmented_result second_access = N64_SEGMENTED_OK;
+        const auto result = n64_recomp_rsp_execute_with_fault_scope(
+            token,
+            [&] {
+                first_access = n64_recomp_try_load_u8(
+                    token, n64_segmented_sign_extend(UINT32_C(0x80000100)),
+                    &value);
+                second_access = n64_recomp_try_store_u8(
+                    token,
+                    n64_segmented_sign_extend(UINT32_C(0xB0000000)),
+                    UINT8_C(0xA5));
+                /* The generated ucode unwinds with the ordinary Broke value. */
+                return fake_rsp_exit_reason::broke;
+            },
+            fake_rsp_exit_reason::broke);
+
+        assert(first_access == N64_SEGMENTED_UNMAPPED_ADDRESS);
+        assert(second_access == N64_SEGMENTED_READ_ONLY);
         assert(value == UINT8_C(0x5A));
-
-        /* The first fault wins even if later ucode paths encounter another. */
-        assert(n64_recomp_try_store_u8(
-                   token,
-                   n64_segmented_sign_extend(UINT32_C(0xB0000000)),
-                   UINT8_C(0xA5)) == N64_SEGMENTED_READ_ONLY);
-
-        const auto result = scope.finish(
-            fake_rsp_exit_reason::broke, fake_rsp_exit_reason::broke);
         assert(result.status == n64_recomp_rsp_execution_status::memory_fault);
         assert(result.ucode_reason == fake_rsp_exit_reason::broke);
         assert(result.memory_result == N64_SEGMENTED_UNMAPPED_ADDRESS);
@@ -82,9 +89,10 @@ int main()
      * A ucode error with no memory fault remains a ucode-exit result.
      */
     {
-        n64_recomp_rsp_fault_scope scope(token);
-        const auto result = scope.finish(
-            fake_rsp_exit_reason::unsupported, fake_rsp_exit_reason::broke);
+        const auto result = n64_recomp_rsp_execute_with_fault_scope(
+            token,
+            [] { return fake_rsp_exit_reason::unsupported; },
+            fake_rsp_exit_reason::broke);
         assert(result.status == n64_recomp_rsp_execution_status::ucode_exit);
         assert(result.ucode_reason == fake_rsp_exit_reason::unsupported);
     }
@@ -100,21 +108,28 @@ int main()
     worker_result write_worker;
 
     std::thread read_thread([&] {
-        n64_recomp_rsp_fault_scope scope(token);
-        std::uint8_t value = 0;
-        read_worker.access_result = n64_recomp_try_load_u8(
-            token, n64_segmented_sign_extend(UINT32_C(0x80000100)), &value);
-        read_worker.execution = scope.finish(
-            fake_rsp_exit_reason::broke, fake_rsp_exit_reason::broke);
+        read_worker.execution = n64_recomp_rsp_execute_with_fault_scope(
+            token,
+            [&] {
+                std::uint8_t value = 0;
+                read_worker.access_result = n64_recomp_try_load_u8(
+                    token, n64_segmented_sign_extend(UINT32_C(0x80000100)),
+                    &value);
+                return fake_rsp_exit_reason::broke;
+            },
+            fake_rsp_exit_reason::broke);
     });
 
     std::thread write_thread([&] {
-        n64_recomp_rsp_fault_scope scope(token);
-        write_worker.access_result = n64_recomp_try_store_u8(
-            token, n64_segmented_sign_extend(UINT32_C(0xB0000000)),
-            UINT8_C(0xA5));
-        write_worker.execution = scope.finish(
-            fake_rsp_exit_reason::broke, fake_rsp_exit_reason::broke);
+        write_worker.execution = n64_recomp_rsp_execute_with_fault_scope(
+            token,
+            [&] {
+                write_worker.access_result = n64_recomp_try_store_u8(
+                    token, n64_segmented_sign_extend(UINT32_C(0xB0000000)),
+                    UINT8_C(0xA5));
+                return fake_rsp_exit_reason::broke;
+            },
+            fake_rsp_exit_reason::broke);
     });
 
     read_thread.join();
@@ -159,21 +174,26 @@ int main()
     std::uint8_t *other_token = n64_recomp_memory_token(&other_handle);
 
     {
-        n64_recomp_rsp_fault_scope outer(token);
-        {
-            n64_recomp_rsp_fault_scope inner(other_token);
-            std::uint8_t value = 0;
-            assert(n64_recomp_try_load_u8(
-                       other_token,
-                       n64_segmented_sign_extend(UINT32_C(0x80000100)),
-                       &value) == N64_SEGMENTED_UNMAPPED_ADDRESS);
-            const auto inner_result = inner.finish(
-                fake_rsp_exit_reason::broke, fake_rsp_exit_reason::broke);
-            assert(inner_result.status ==
-                   n64_recomp_rsp_execution_status::memory_fault);
-        }
-        const auto outer_result = outer.finish(
-            fake_rsp_exit_reason::broke, fake_rsp_exit_reason::broke);
+        const auto outer_result = n64_recomp_rsp_execute_with_fault_scope(
+            token,
+            [&] {
+                const auto inner_result = n64_recomp_rsp_execute_with_fault_scope(
+                    other_token,
+                    [&] {
+                        std::uint8_t value = 0;
+                        assert(n64_recomp_try_load_u8(
+                                   other_token,
+                                   n64_segmented_sign_extend(
+                                       UINT32_C(0x80000100)),
+                                   &value) == N64_SEGMENTED_UNMAPPED_ADDRESS);
+                        return fake_rsp_exit_reason::broke;
+                    },
+                    fake_rsp_exit_reason::broke);
+                assert(inner_result.status ==
+                       n64_recomp_rsp_execution_status::memory_fault);
+                return fake_rsp_exit_reason::broke;
+            },
+            fake_rsp_exit_reason::broke);
         assert(outer_result.status == n64_recomp_rsp_execution_status::completed);
     }
 
