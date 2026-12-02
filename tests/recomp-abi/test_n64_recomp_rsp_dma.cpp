@@ -10,6 +10,7 @@ static std::uint8_t test_dmem[0x1000];
 
 #include <array>
 #include <cassert>
+#include <vector>
 static_assert(sizeof(test_dmem) == 0x1000, "RSP DMEM must be 4 KiB");
 
 int main()
@@ -93,6 +94,63 @@ int main()
     assert(n64_recomp_rsp_dma_rdram_to_dmem(
                token, 0, 0, UINT32_MAX) == N64_SEGMENTED_INVALID_ARGUMENT);
     assert(handle.last_error == sticky);
+
+    /*
+     * A valid logical DMA may cross from the 8 MiB RDRAM backing into the
+     * adjacent extended window, whose host storage is a separate allocation.
+     */
+    std::vector<std::uint8_t> full_rdram(N64_SEGMENTED_RDRAM_SIZE, 0);
+    std::array<std::uint8_t, 16> full_extended{};
+    n64_segmented_memory extended_memory{};
+    n64_recomp_memory_handle extended_handle{};
+    extended_memory.rdram = full_rdram.data();
+    extended_memory.rdram_size = full_rdram.size();
+    extended_memory.extended = full_extended.data();
+    extended_memory.extended_size = full_extended.size();
+    assert(n64_segmented_memory_validate(&extended_memory) == N64_SEGMENTED_OK);
+    n64_recomp_memory_handle_init(
+        &extended_handle, &extended_memory, nullptr, nullptr);
+    assert(extended_handle.memory_snapshot_valid);
+    std::uint8_t *extended_token =
+        n64_recomp_memory_token(&extended_handle);
+
+    std::array<std::uint8_t, 12> boundary_expected_read{};
+    for (std::size_t i = 0; i < 8; ++i) {
+        full_rdram[N64_SEGMENTED_RDRAM_SIZE - 8 + i] =
+            static_cast<std::uint8_t>(UINT8_C(0x10) + i);
+        boundary_expected_read[i] = static_cast<std::uint8_t>(UINT8_C(0x10) + i);
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        full_extended[i] = static_cast<std::uint8_t>(UINT8_C(0x20) + i);
+        boundary_expected_read[8 + i] =
+            static_cast<std::uint8_t>(UINT8_C(0x20) + i);
+    }
+
+    extended_handle.last_error = N64_SEGMENTED_CALLBACK_FAILED;
+    const n64_segmented_result extended_sticky = extended_handle.last_error;
+    assert(n64_recomp_rsp_dma_rdram_to_dmem(
+               extended_token, 0x400, UINT32_C(0x007FFFFB), 11) ==
+           N64_SEGMENTED_OK);
+    for (std::size_t i = 0; i < boundary_expected_read.size(); ++i) {
+        assert(RSP_MEM_BU(i, 0x400) == boundary_expected_read[i]);
+    }
+    assert(extended_handle.last_error == extended_sticky);
+
+    for (std::size_t i = 0; i < 12; ++i) {
+        RSP_MEM_BU(i, 0x420) = static_cast<std::uint8_t>(UINT8_C(0xA0) + i);
+    }
+    assert(n64_recomp_rsp_dma_dmem_to_rdram(
+               extended_token, 0x420, UINT32_C(0x007FFFFF), 11) ==
+           N64_SEGMENTED_OK);
+    for (std::size_t i = 0; i < 8; ++i) {
+        assert(full_rdram[N64_SEGMENTED_RDRAM_SIZE - 8 + i] ==
+               static_cast<std::uint8_t>(UINT8_C(0xA0) + i));
+    }
+    for (std::size_t i = 0; i < 4; ++i) {
+        assert(full_extended[i] ==
+               static_cast<std::uint8_t>(UINT8_C(0xA8) + i));
+    }
+    assert(extended_handle.last_error == extended_sticky);
 
     return 0;
 }
