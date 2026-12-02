@@ -488,6 +488,7 @@ static __attribute__((noinline, noipa)) int run_segmented_probe(void) {
     uint32_t try_word = UINT32_C(0xCAFEBABE);
     int8_t try_signed_byte = 0;
     uint8_t *host_pointer = NULL;
+    void *try_host_pointer = NULL;
     uint8_t guest_copy[4] = {0};
     const uint8_t copy_source[4] = {
         UINT8_C(0xA5), UINT8_C(0x5A), UINT8_C(0xC3), UINT8_C(0x3C)
@@ -623,6 +624,56 @@ static __attribute__((noinline, noipa)) int run_segmented_probe(void) {
         segmented_rdram[0x180], UINT8_C(0xA0));
     CHECK_SEGMENTED("CTX_RSP_DMA_CLEAR_ERROR",
         n64_recomp_memory_last_error(rdram_token), N64_SEGMENTED_OK);
+
+    /*
+     * Native PPC status-returning TO_PTR: output and shared error state remain
+     * unchanged on faults, including guest-address alignment rejection.
+     */
+    opaque_handle.last_error = N64_SEGMENTED_READ_ONLY;
+    try_host_pointer = &value;
+    CHECK_SEGMENTED("CTX_TRY_TO_PTR_RDRAM",
+        n64_recomp_try_to_host_pointer_aligned(
+            rdram_token, UINT64_C(0xFFFFFFFF80000050), sizeof(uint32_t),
+            _Alignof(uint32_t), N64_SEGMENTED_ACCESS_READ,
+            &try_host_pointer),
+        N64_SEGMENTED_OK);
+    if (try_host_pointer != (void *)(segmented_rdram + 0x50)) {
+        return fail_u32("CTX_TRY_TO_PTR_RDRAM_VALUE", 0, 1);
+    }
+    CHECK_SEGMENTED("CTX_TRY_TO_PTR_SUCCESS_NO_STICKY_ERROR",
+        n64_recomp_memory_last_error(rdram_token), N64_SEGMENTED_READ_ONLY);
+
+    try_host_pointer = &value;
+    CHECK_SEGMENTED("CTX_TRY_TO_PTR_MISALIGNED",
+        n64_recomp_try_to_host_pointer_aligned(
+            rdram_token, UINT64_C(0xFFFFFFFF80000051), sizeof(uint32_t),
+            _Alignof(uint32_t), N64_SEGMENTED_ACCESS_READ,
+            &try_host_pointer),
+        N64_SEGMENTED_MISALIGNED_ADDRESS);
+    if (try_host_pointer != &value) {
+        return fail_u32("CTX_TRY_TO_PTR_OUTPUT_CHANGED", 1, 0);
+    }
+    CHECK_SEGMENTED("CTX_TRY_TO_PTR_FAILURE_NO_STICKY_ERROR",
+        n64_recomp_memory_last_error(rdram_token), N64_SEGMENTED_READ_ONLY);
+
+    CHECK_SEGMENTED("CTX_TRY_TO_PTR_MMIO_REJECT",
+        n64_recomp_try_to_host_pointer(
+            rdram_token, UINT64_C(0xFFFFFFFFA4600010), sizeof(uint32_t),
+            N64_SEGMENTED_ACCESS_READ, &try_host_pointer),
+        N64_SEGMENTED_NOT_RAM_BACKED);
+    CHECK_SEGMENTED("CTX_TRY_TO_PTR_ROM_WRITE_REJECT",
+        n64_recomp_try_to_host_pointer(
+            rdram_token, UINT64_C(0xFFFFFFFFB0000000), sizeof(uint32_t),
+            N64_SEGMENTED_ACCESS_WRITE, &try_host_pointer),
+        N64_SEGMENTED_READ_ONLY);
+    CHECK_SEGMENTED("CTX_TRY_TO_PTR_NO_OUTPUT_REJECT",
+        n64_recomp_try_to_host_pointer(
+            rdram_token, UINT64_C(0xFFFFFFFF80000050), sizeof(uint32_t),
+            N64_SEGMENTED_ACCESS_READ, NULL),
+        N64_SEGMENTED_INVALID_ARGUMENT);
+    CHECK_SEGMENTED("CTX_TRY_TO_PTR_NO_STICKY_ERROR",
+        n64_recomp_memory_last_error(rdram_token), N64_SEGMENTED_READ_ONLY);
+    n64_recomp_memory_clear_error(rdram_token);
     if (N64_RECOMP_TO_PTR_VOID(rdram_token,
                                UINT64_C(0xFFFFFFFF80000050)) !=
         segmented_rdram + 0x50) {

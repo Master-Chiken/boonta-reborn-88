@@ -300,6 +300,12 @@ The opaque memory API now exposes `n64_recomp_copy_from_guest` and `n64_recomp_c
 The Dolphin probe verifies source and destination byte patterns, MMIO read rejection, ROM write rejection, backing-boundary rejection and the recorded error state. It also includes the exact `OSTask` layout from the pinned `N64ModernRuntime/ultramodern/include/ultramodern/ultra64.h`: the probe writes a synthetic task into guest RDRAM, resolves the full object through `N64_RECOMP_TO_PTR(OSTask, token, address)`, verifies its fields, then confirms that an `OSTask` beginning at the final backed byte is rejected rather than returning a truncated pointer.
 
 Run [#45892729669](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45892729669) passed host tests, GameCube/Wii cross-compilation, DOL linking and Dolphin execution. This is still a test adapter: it does not patch `osSpTaskStartGo_recomp` or prove that all runtime `TO_PTR` call sites have been migrated.
+### Status-returning guest object resolution
+
+The opaque memory adapter now provides `n64_recomp_try_to_host_pointer()` and `n64_recomp_try_to_host_pointer_aligned()`. The caller selects READ or WRITE access explicitly. The aligned form checks both the guest address and the resolved host backing address against the supplied power-of-two alignment, validates the complete object range, and writes the output pointer only after success. Both forms return per-call status and notify the optional fault observer without changing the legacy shared `last_error` field. The older pointer-returning helpers/macros remain for compatibility and retain their sticky-error behavior.
+
+Host and native PowerPC probe coverage includes a valid RAM-backed object, misaligned guest address, misaligned separate host backing, invalid alignment, MMIO rejection, ROM-write rejection, null output and unchanged output/shared error state after failure. This remains an adapter-level test; it does not migrate upstream generated `TO_PTR` call sites or make arbitrary pointer dereferences safe after the handle/backing lifetime ends.
+
 ### PowerPC snapshot read/write microbenchmark — run 185
 
 The synthetic DOL measures three guest-memory read paths and three write paths over 98,304 timed 32-bit accesses per path, cycling across 64 aligned addresses in the 4 KiB test RDRAM backing. It rotates the order over three rounds, warms each path once, and reports the result through GDB at the final PASS marker.

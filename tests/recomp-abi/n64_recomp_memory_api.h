@@ -605,6 +605,62 @@ static inline n64_segmented_result n64_recomp_try_copy_to_guest(
 }
 
 /*
+ * Status-returning guest-object resolution. The caller chooses READ or WRITE
+ * permission explicitly. The output pointer is assigned only after the whole
+ * object range and both guest/host alignment constraints have been validated.
+ * Failures are returned per call and reported to the observer without touching
+ * the legacy shared last_error field.
+ */
+static inline n64_segmented_result n64_recomp_try_to_host_pointer_aligned(
+    uint8_t *token,
+    uint64_t guest_address,
+    size_t object_size,
+    size_t alignment,
+    n64_segmented_access access,
+    void **output)
+{
+    n64_recomp_memory_handle *handle = n64_recomp_memory_from_token(token);
+    uint8_t *host_pointer = NULL;
+    n64_segmented_result result;
+
+    if (handle == NULL || n64_recomp_memory_map(handle) == NULL ||
+        output == NULL || alignment == 0 ||
+        (alignment & (alignment - 1)) != 0) {
+        result = N64_SEGMENTED_INVALID_ARGUMENT;
+    } else if ((guest_address & (uint64_t)(alignment - 1)) != 0) {
+        result = N64_SEGMENTED_MISALIGNED_ADDRESS;
+    } else {
+        result = n64_recomp_memory_host_pointer(
+            handle, guest_address, object_size, access, &host_pointer);
+        if (result == N64_SEGMENTED_OK &&
+            ((uintptr_t)host_pointer & (uintptr_t)(alignment - 1)) != 0) {
+            host_pointer = NULL;
+            result = N64_SEGMENTED_MISALIGNED_ADDRESS;
+        }
+    }
+
+    if (result != N64_SEGMENTED_OK) {
+        n64_recomp_memory_notify_fault(
+            handle, result, guest_address, object_size, access);
+        return result;
+    }
+
+    *output = host_pointer;
+    return N64_SEGMENTED_OK;
+}
+
+static inline n64_segmented_result n64_recomp_try_to_host_pointer(
+    uint8_t *token,
+    uint64_t guest_address,
+    size_t object_size,
+    n64_segmented_access access,
+    void **output)
+{
+    return n64_recomp_try_to_host_pointer_aligned(
+        token, guest_address, object_size, 1, access, output);
+}
+
+/*
  * RAM-only equivalent of TO_PTR. The caller must supply the complete object
  * size. The void form is intentionally separate because sizeof(void) is not
  * portable and callers such as free() only need to validate the first byte.

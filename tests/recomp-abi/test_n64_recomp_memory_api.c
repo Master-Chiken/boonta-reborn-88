@@ -145,6 +145,8 @@ int main(void)
     uint64_t try_value;
     uint32_t try_word;
     int8_t try_signed_byte;
+    void *try_host_pointer;
+    void *sentinel_pointer;
     uint8_t try_copy[4];
     const uint8_t try_copy_source[4] = {
         UINT8_C(0xA5), UINT8_C(0x5A), UINT8_C(0xC3), UINT8_C(0x3C)
@@ -316,6 +318,54 @@ int main(void)
     assert(n64_recomp_load_u64(token, N64_ADDR(0x81000100)) ==
            UINT64_C(0x1029384756ABCDEF));
 
+    /*
+     * Status-returning TO_PTR variants preserve their output and the shared
+     * sticky error field on success and failure. The access mode is explicit:
+     * MMIO/ROM are never exposed as host pointers, and ROM writes are refused.
+     */
+    sentinel_pointer = &callbacks;
+    try_host_pointer = sentinel_pointer;
+    handle.last_error = N64_SEGMENTED_READ_ONLY;
+    assert(n64_recomp_try_to_host_pointer_aligned(
+               token, N64_ADDR(0x80000200), sizeof(guest_object),
+               N64_RECOMP_ALIGNOF(guest_object),
+               N64_SEGMENTED_ACCESS_READ, &try_host_pointer) == N64_SEGMENTED_OK);
+    assert(try_host_pointer == (void *)(rdram + 0x200));
+    assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_READ_ONLY);
+
+    try_host_pointer = sentinel_pointer;
+    assert(n64_recomp_try_to_host_pointer_aligned(
+               token, N64_ADDR(0x80000201), sizeof(guest_object),
+               N64_RECOMP_ALIGNOF(guest_object),
+               N64_SEGMENTED_ACCESS_READ, &try_host_pointer) ==
+           N64_SEGMENTED_MISALIGNED_ADDRESS);
+    assert(try_host_pointer == sentinel_pointer);
+    assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_READ_ONLY);
+
+    try_host_pointer = sentinel_pointer;
+    assert(n64_recomp_try_to_host_pointer_aligned(
+               token, N64_ADDR(0x80000200), sizeof(guest_object), 3,
+               N64_SEGMENTED_ACCESS_READ, &try_host_pointer) ==
+           N64_SEGMENTED_INVALID_ARGUMENT);
+    assert(try_host_pointer == sentinel_pointer);
+
+    assert(n64_recomp_try_to_host_pointer(
+               token, N64_ADDR(0xA4600010), sizeof(uint32_t),
+               N64_SEGMENTED_ACCESS_READ, &try_host_pointer) ==
+           N64_SEGMENTED_NOT_RAM_BACKED);
+    assert(try_host_pointer == sentinel_pointer);
+    assert(n64_recomp_try_to_host_pointer(
+               token, N64_ADDR(0xB0000000), sizeof(uint32_t),
+               N64_SEGMENTED_ACCESS_WRITE, &try_host_pointer) ==
+           N64_SEGMENTED_READ_ONLY);
+    assert(try_host_pointer == sentinel_pointer);
+    assert(n64_recomp_try_to_host_pointer(
+               token, N64_ADDR(0x80000200), sizeof(uint32_t),
+               N64_SEGMENTED_ACCESS_READ, NULL) ==
+           N64_SEGMENTED_INVALID_ARGUMENT);
+    assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_READ_ONLY);
+    n64_recomp_memory_clear_error(token);
+
     /* The TO_PTR bridge maps full objects in all host-backed RAM segments. */
     object = N64_RECOMP_TO_PTR(guest_object, token, N64_ADDR(0x80000200));
     assert(object == (guest_object *)(void *)(rdram + 0x200));
@@ -360,6 +410,20 @@ int main(void)
                guest_object, misaligned_token, N64_ADDR(0x80000200)) == NULL);
     assert(n64_recomp_memory_last_error(misaligned_token) ==
            N64_SEGMENTED_MISALIGNED_ADDRESS);
+    n64_recomp_memory_clear_error(misaligned_token);
+
+    /* The status API also checks the actual alignment of separate backings. */
+    sentinel_pointer = &callbacks;
+    try_host_pointer = sentinel_pointer;
+    misaligned_handle.last_error = N64_SEGMENTED_READ_ONLY;
+    assert(n64_recomp_try_to_host_pointer_aligned(
+               misaligned_token, N64_ADDR(0x80000200), sizeof(guest_object),
+               N64_RECOMP_ALIGNOF(guest_object),
+               N64_SEGMENTED_ACCESS_READ, &try_host_pointer) ==
+           N64_SEGMENTED_MISALIGNED_ADDRESS);
+    assert(try_host_pointer == sentinel_pointer);
+    assert(n64_recomp_memory_last_error(misaligned_token) ==
+           N64_SEGMENTED_READ_ONLY);
     n64_recomp_memory_clear_error(misaligned_token);
 
     assert(n64_recomp_to_host_pointer_aligned(
