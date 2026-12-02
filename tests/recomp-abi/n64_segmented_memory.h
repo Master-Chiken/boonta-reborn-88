@@ -60,6 +60,18 @@ typedef enum n64_segmented_access {
 } n64_segmented_access;
 
 /*
+ * Callback concurrency and lifetime contract:
+ *
+ * The validated memory map copies these function pointers and the opaque
+ * callback_context pointer by value; it does not copy or synchronize the
+ * pointed-to callback state. The memory model does not serialize callback
+ * invocations. If a memory context is used concurrently, ROM/MMIO callbacks
+ * and callback_context must support simultaneous calls, or the device layer
+ * must serialize them. Keep callback_context and everything it references
+ * alive and stable until all users of the memory context have stopped.
+ */
+
+/*
  * ROM callback copies bytes from the cartridge image at a PI ROM offset.
  * Return zero on success and nonzero on failure.
  */

@@ -376,6 +376,25 @@ The audio path is a separate decision. Racer's current desktop setup reuses reco
 
 The current inspection is a targeted static audit of the named files, not a complete proof that every `rdram` consumer in all upstream translation units has been enumerated.
 
+## Thread-safety boundary of the opaque memory adapter
+
+The memory-map snapshot is a **shallow descriptor copy**. It captures the ROM/MMIO function pointers, `callback_context`, and backing-buffer pointers, but it does not clone, lock, or own the objects behind those pointers. The adapter contains no mutexes or other internal serialization.
+
+The supported concurrency envelope is therefore deliberately narrow:
+
+- Concurrent status-returning `n64_recomp_try_*` calls avoid the shared legacy `last_error` field. They are suitable for concurrent use only while the initialized map stays immutable, every referenced allocation and callback context remains alive, and the actual host-memory accesses are non-conflicting or externally synchronized.
+- Writes to overlapping guest ranges, or a read concurrent with a write to the same bytes, require synchronization. A checked API reports bounds and permissions; it does not make guest data accesses atomic.
+- `rom_read` and `mmio_access` may be entered concurrently by calls using the same handle. Their shared `callback_context` is not protected. Device callbacks must be thread-safe/reentrant or serialize themselves at the device layer. For stateful MMIO registers, that layer must also preserve the device's required access ordering.
+- The configured fault observer is also invoked directly by the checked APIs. Its function and context must be safe for concurrent calls; a thread-local observer frame is one possible design, not a guarantee supplied by the adapter.
+- Do not call handle initialization, remapping, legacy sticky-error helpers, or `n64_recomp_memory_clear_error()` concurrently with memory operations. The legacy error field is a shared non-atomic value.
+- A pointer returned by a checked host-pointer resolver is only a validated address at the time of resolution. It does not pin the backing allocation, prevent remapping, or synchronize subsequent dereferences. The caller owns those lifetime and access guarantees.
+
+### What the current pthread test actually proves
+
+The host stress test starts two native threads against one initialized handle and one observer callback. Each thread performs 12,000 checked scalar load/store iterations, checked byte copies, and aligned pointer resolutions on **different, non-overlapping RDRAM spans**. Each thread then injects a different failure (unmapped read versus ROM write) and checks its own thread-local observer frame. The test also verifies that the shared legacy `last_error` value remains unchanged.
+
+This is evidence for concurrent checked RAM-path use under those conditions. It is **not** evidence for concurrent MMIO register access, ROM callback access, shared mutable callback contexts, overlapping guest writes, raw-pointer lifetime, or the scheduler and generated runtime. Existing MMIO/ROM callback checks remain serial functional tests. Any production device model must define its own locking/dispatch policy and add device-specific concurrency tests before the opaque context is shared across runtime threads.
+
 ## Next validation gates
 
 - [x] Host tests for the logical 8 MiB RDRAM / 8 MiB extension ranges, aliases, bounds, callbacks and reverse mapping.

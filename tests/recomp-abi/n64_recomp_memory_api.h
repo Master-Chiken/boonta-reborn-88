@@ -26,6 +26,23 @@ typedef void (*n64_recomp_memory_fault_fn)(
     size_t width,
     n64_segmented_access access);
 
+/*
+ * Thread-safety boundary:
+ *
+ * This adapter has no internal locks. After initialization, the validated map
+ * descriptor must remain immutable and all backing buffers, callback state,
+ * and observer state must remain alive. Concurrent checked try_* calls can be
+ * used only when their backing-memory accesses do not conflict (or the caller
+ * supplies synchronization), and every callback they may invoke is safe for
+ * concurrent entry or externally serialized. Fault observers are callbacks
+ * too, and have the same requirement.
+ *
+ * The legacy value-returning helpers and last_error/clear_error interface
+ * mutate or inspect one shared non-atomic error slot. Do not mix them with
+ * concurrent access. Do not reinitialize or remap a handle while it is in use.
+ * A returned host pointer does not carry a lock or lifetime lease; callers
+ * must keep its backing allocation alive and synchronize later raw accesses.
+ */
 struct n64_recomp_memory_handle {
     /* Keep the caller's source pointer for diagnostics/invalid-map fallback. */
     n64_segmented_memory *memory;
