@@ -193,6 +193,10 @@ That non-graphics pointer can outlive the synchronous `osSpTaskStartGo_recomp` c
 
 The new Dolphin `OSTask` test proves only synchronous object resolution and full-object bounds. It does not exercise the asynchronous queue lifetime. This remains a separate integration gate.
 
+**Clean-room queue ownership contract added to this PR:** `n64_recomp_rsp_task_queue_item.hpp` defines a trivially-copyable queue payload with either an `OSTask`-like record copied by value or an explicit stop sentinel. The host test `test_n64_recomp_rsp_task_snapshot.cpp` uses the pinned 64-byte task layout, queues a task, overwrites the producer's original task record, and then starts the consumer. It verifies that the task header and its 32-bit guest addresses remain intact, that the consumer reads the referenced ucode-data range through `n64_recomp_try_copy_from_guest()` at consumption time, and that shutdown is represented by a distinct stop item rather than a null host pointer. The GameCube/Wii compile probe also instantiates the same template with the actual pinned `OSTask` declaration and asserts its size, copyability and guest-address field type.
+
+This test exercises the proposed ownership semantics only. The pinned upstream `events.cpp` has not been changed: its non-graphics queue still stores `OSTask*`. Integrating the queue item requires changing the queue element type, enqueue/dequeue paths and shutdown sentinel together; the RSP worker must pass the address of its local queued task snapshot to `run_task`. The task's referenced ucode/data buffers are not snapshotted by copying the task header and must be copied/resolved through the memory context when the worker consumes them.
+
 This means a complete migration must cover the whole chain, not just change `RSP_MEM_B`:
 - Resolve the guest `OSTask` address with a checked object-range lookup before dereferencing it.
 - Replace the debug dump's raw 8 MiB indexing with a checked guest-memory copy; otherwise the opaque token would be read as an array.
@@ -410,6 +414,8 @@ This is evidence for concurrent checked RAM-path use under those conditions. It 
 - [x] Exercise the separate opaque-context DMA bridge `n64_recomp_rsp_dma.h` from `run_segmented_probe()` with non-contiguous RDRAM/extension/mod/heap backing; verify both transfer directions, alignment/inclusive length, DMEM bounds, mapped-to-unmapped RDRAM failure, error propagation and clearing (Dolphin run [#45892145434](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45892145434)). This validates the adapter seam only; the upstream `rsp.hpp`/`run_task` call chain remains unmodified.
 - [x] Verify pinned `RSP::r128.byte/element/u8/s16/u16` scalar accessor lanes on big-endian PowerPC using the exact extracted union methods with BE index and `may_alias` adapters in the Dolphin DOL (run [#45888134135](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45888134135)). This does not validate vector instruction semantics, VU state fields marked little-endian, or SIMD paths.
 
+- [x] Add a host reference test for by-value asynchronous RSP task records, guest-address preservation, worker-time ucode-data resolution and an explicit stop sentinel; compile the generic queue payload against the exact pinned `OSTask` type for GameCube/Wii.
+- [ ] Integrate the owned RSP task queue item into upstream `events.cpp`; replace queued `OSTask*` values and the null-pointer shutdown sentinel as one change, then validate worker ordering and shutdown.
 - [ ] Replace the real RSP microcode DMA and debug-dump raw-pointer paths with the checked adapter; the current opaque token must never be indexed as raw RDRAM.
 - [ ] Add real PI/MMIO device models and integration tests.
 

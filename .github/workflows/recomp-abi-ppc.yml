@@ -47,6 +47,10 @@ jobs:
             tests/recomp-abi/test_n64_recomp_memory_api.c \
             -o /tmp/test_n64_recomp_memory_api
           /tmp/test_n64_recomp_memory_api
+          c++ -std=c++20 -Wall -Wextra -Werror -pedantic -pthread \
+            tests/recomp-abi/test_n64_recomp_rsp_task_snapshot.cpp \
+            -o /tmp/test_n64_recomp_rsp_task_snapshot
+          /tmp/test_n64_recomp_rsp_task_snapshot
           cc -std=c11 -Wall -Wextra -Werror -pedantic \
             tests/recomp-abi/test_rsp_dmem_endian.c \
             -o /tmp/test_rsp_dmem_endian
@@ -164,7 +168,9 @@ jobs:
               -std=gnu++20 -O2 -Wall -Wextra -Werror \
               -frounding-math -fno-fast-math \
               -mcpu=750 "$platform_flag" \
-              -I"$header_dir" -I"$GITHUB_WORKSPACE/tests/recomp-abi" \
+              -I"$header_dir" \
+              -I"$runtime_dir/ultramodern/include" \
+              -I"$GITHUB_WORKSPACE/tests/recomp-abi" \
               -c "$source_file" \
               -o "$RUNNER_TEMP/recomp-abi-build/recomp-header-$target.o"
             readelf_header="$(powerpc-eabi-readelf -h "$RUNNER_TEMP/recomp-abi-build/recomp-header-$target.o")"
