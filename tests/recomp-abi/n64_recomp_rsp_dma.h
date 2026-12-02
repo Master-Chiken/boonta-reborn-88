@@ -6,9 +6,12 @@
  * RDRAM context. This is deliberately separate from upstream rsp.hpp:
  *   - DMEM lane access uses the pinned RSP_MEM_BU accessor supplied by the
  *     caller's target-adapted test header;
- *   - RDRAM access uses status-returning n64_recomp_try_load_u8/try_store_u8
- *     operations, so it never reads or writes the shared legacy last_error;
- *   - no host pointer arithmetic is performed on the opaque token.
+ *   - the entire RAM-backed guest span is resolved with the status-returning
+ *     n64_recomp_try_to_host_pointer API before either side is modified;
+ *   - the resolved backing pointer is used only synchronously inside this
+ *     helper; the opaque context token is never treated as a host array;
+ *   - a failed preflight leaves the full destination transfer untouched and
+ *     never reads or writes the shared legacy last_error.
  *
  * The address alignment, inclusive length and 4 KiB DMEM bounds match the
  * pinned N64ModernRuntime DMA helpers. Runtime integration remains pending.
@@ -38,17 +41,23 @@ static inline n64_segmented_result n64_recomp_rsp_dma_rdram_to_dmem(
     }
 
     aligned_dram_address = dram_address & UINT32_C(0xFFFFF8);
-    for (uint32_t i = 0; i < byte_count; ++i) {
-        const uint32_t guest_address =
-            UINT32_C(0x80000000) + aligned_dram_address + i;
-        uint8_t value = 0;
-        const n64_segmented_result result = n64_recomp_try_load_u8(
-            rdram_token, n64_segmented_sign_extend(guest_address), &value);
+    const uint32_t guest_address =
+        UINT32_C(0x80000000) + aligned_dram_address;
+    void *host_source = NULL;
+    const n64_segmented_result result = n64_recomp_try_to_host_pointer(
+        rdram_token, n64_segmented_sign_extend(guest_address), byte_count,
+        N64_SEGMENTED_ACCESS_READ, &host_source);
+    if (result != N64_SEGMENTED_OK) {
+        return result;
+    }
 
-        if (result != N64_SEGMENTED_OK) {
-            return result;
-        }
-        RSP_MEM_BU(i, dmem_address) = value;
+    /*
+     * The complete guest span is validated before touching DMEM. The map and
+     * backing allocation must remain stable for this synchronous byte loop.
+     */
+    const uint8_t *source = (const uint8_t *)host_source;
+    for (uint32_t i = 0; i < byte_count; ++i) {
+        RSP_MEM_BU(i, dmem_address) = source[i];
     }
     return N64_SEGMENTED_OK;
 }
@@ -72,16 +81,23 @@ static inline n64_segmented_result n64_recomp_rsp_dma_dmem_to_rdram(
     }
 
     aligned_dram_address = dram_address & UINT32_C(0xFFFFF8);
-    for (uint32_t i = 0; i < byte_count; ++i) {
-        const uint32_t guest_address =
-            UINT32_C(0x80000000) + aligned_dram_address + i;
-        const uint8_t value = RSP_MEM_BU(i, dmem_address);
-        const n64_segmented_result result = n64_recomp_try_store_u8(
-            rdram_token, n64_segmented_sign_extend(guest_address), value);
+    const uint32_t guest_address =
+        UINT32_C(0x80000000) + aligned_dram_address;
+    void *host_destination = NULL;
+    const n64_segmented_result result = n64_recomp_try_to_host_pointer(
+        rdram_token, n64_segmented_sign_extend(guest_address), byte_count,
+        N64_SEGMENTED_ACCESS_WRITE, &host_destination);
+    if (result != N64_SEGMENTED_OK) {
+        return result;
+    }
 
-        if (result != N64_SEGMENTED_OK) {
-            return result;
-        }
+    /*
+     * The complete destination span is validated before the first RDRAM byte
+     * is changed. The host pointer is never retained after this call returns.
+     */
+    uint8_t *destination = (uint8_t *)host_destination;
+    for (uint32_t i = 0; i < byte_count; ++i) {
+        destination[i] = RSP_MEM_BU(i, dmem_address);
     }
     return N64_SEGMENTED_OK;
 }

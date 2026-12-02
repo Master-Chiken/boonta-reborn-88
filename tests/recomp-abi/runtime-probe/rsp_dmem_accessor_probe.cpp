@@ -139,20 +139,45 @@ extern "C" int run_opaque_rsp_dma_probe(uint8_t *rdram_token) {
         return 6;
     }
 
+    for (uint32_t i = 0; i < 9; ++i) {
+        RSP_MEM_BU(i, 0x400) = UINT8_C(0x5A);
+    }
     const n64_segmented_result crossing_read =
         n64_recomp_rsp_dma_rdram_to_dmem(rdram_token, 0x400, 0xFFF, 8);
-    if (crossing_read != N64_SEGMENTED_UNMAPPED_ADDRESS ||
+    if (crossing_read != N64_SEGMENTED_RANGE_CROSSES_REGION ||
         handle->last_error != sticky_sentinel) {
         handle->last_error = saved_error;
         return 7;
     }
+    for (uint32_t i = 0; i < 9; ++i) {
+        if (RSP_MEM_BU(i, 0x400) != UINT8_C(0x5A)) {
+            handle->last_error = saved_error;
+            return 8;
+        }
+    }
 
+    if (n64_recomp_try_store_u8(
+            rdram_token,
+            n64_segmented_sign_extend(UINT32_C(0x80000FFF)),
+            UINT8_C(0x6B)) != N64_SEGMENTED_OK) {
+        handle->last_error = saved_error;
+        return 9;
+    }
+    for (uint32_t i = 0; i < 9; ++i) {
+        RSP_MEM_BU(i, 0x500) = (uint8_t)(i + 1);
+    }
     const n64_segmented_result crossing_write =
         n64_recomp_rsp_dma_dmem_to_rdram(rdram_token, 0x500, 0xFFF, 8);
-    if (crossing_write != N64_SEGMENTED_UNMAPPED_ADDRESS ||
+    uint8_t last_guest_byte = 0;
+    if (crossing_write != N64_SEGMENTED_RANGE_CROSSES_REGION ||
+        n64_recomp_try_load_u8(
+            rdram_token,
+            n64_segmented_sign_extend(UINT32_C(0x80000FFF)),
+            &last_guest_byte) != N64_SEGMENTED_OK ||
+        last_guest_byte != UINT8_C(0x6B) ||
         handle->last_error != sticky_sentinel) {
         handle->last_error = saved_error;
-        return 8;
+        return 10;
     }
 
     handle->last_error = saved_error;
