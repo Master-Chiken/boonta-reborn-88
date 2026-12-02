@@ -407,6 +407,8 @@ The host stress test starts two native threads against one initialized handle an
 
 This is evidence for concurrent checked RAM-path use under those conditions. It is **not** evidence for concurrent MMIO register access, ROM callback access, shared mutable callback contexts, overlapping guest writes, raw-pointer lifetime, or the scheduler and generated runtime. Existing MMIO/ROM callback checks remain serial functional tests. Any production device model must define its own locking/dispatch policy and add device-specific concurrency tests before the opaque context is shared across runtime threads.
 
+The worker-result helper and its strict host test have been committed, but the latest GitHub API query returned no workflow run and no check-runs for the new commit. The item remains unchecked until the host test is observed passing in CI.
+
 ## Next validation gates
 
 - [x] Host tests for the logical 8 MiB RDRAM / 8 MiB extension ranges, aliases, bounds, callbacks and reverse mapping.
@@ -424,7 +426,7 @@ This is evidence for concurrent checked RAM-path use under those conditions. It 
 - [x] Verify pinned `RSP::r128.byte/element/u8/s16/u16` scalar accessor lanes on big-endian PowerPC using the exact extracted union methods with BE index and `may_alias` adapters in the Dolphin DOL (run [#45888134135](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45888134135)). This does not validate vector instruction semantics, VU state fields marked little-endian, or SIMD paths.
 
 - [x] Add a host reference test for by-value asynchronous RSP task records, guest-address preservation, worker-time ucode-data resolution and an explicit stop sentinel; compile the generic queue payload against the exact pinned `OSTask` type for GameCube/Wii.
-- [x] Add a clean-room RSP worker result classifier that makes a checked-memory fault take precedence over a normal `Broke` ucode return; test concurrent per-thread frames, token routing, nested scopes and shared-error preservation. Actual `recomp::rsp::run_task()` integration remains pending.
+- [ ] Validate the clean-room RSP worker result classifier in CI: a checked-memory fault must take precedence over a normal `Broke` ucode return; tests cover concurrent per-thread frames, token routing, nested scopes, first-fault preservation and shared-error preservation. Actual `recomp::rsp::run_task()` integration remains pending.
 - [ ] Integrate the owned RSP task queue item into upstream `events.cpp`; replace queued `OSTask*` values and the null-pointer shutdown sentinel as one change, then validate worker ordering and shutdown.
 - [ ] Replace the real RSP microcode DMA and debug-dump raw-pointer paths with the checked adapter; the current opaque token must never be indexed as raw RDRAM.
 - [ ] Add real PI/MMIO device models and integration tests.

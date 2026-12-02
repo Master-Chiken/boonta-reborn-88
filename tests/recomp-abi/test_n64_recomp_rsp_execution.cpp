@@ -61,6 +61,12 @@ int main()
         assert(access == N64_SEGMENTED_UNMAPPED_ADDRESS);
         assert(value == UINT8_C(0x5A));
 
+        /* The first fault wins even if later ucode paths encounter another. */
+        assert(n64_recomp_try_store_u8(
+                   token,
+                   n64_segmented_sign_extend(UINT32_C(0xB0000000)),
+                   UINT8_C(0xA5)) == N64_SEGMENTED_READ_ONLY);
+
         const auto result = scope.finish(
             fake_rsp_exit_reason::broke, fake_rsp_exit_reason::broke);
         assert(result.status == n64_recomp_rsp_execution_status::memory_fault);

@@ -67,7 +67,7 @@ public:
         n64_segmented_access access) noexcept
     {
         n64_recomp_rsp_fault_scope *scope = active_scope_;
-        if (scope == nullptr || context != scope->token_ || scope->faulted_) {
+        if (scope == nullptr || context != static_cast<const void *>(scope->token_) || scope->faulted_) {
             return;
         }
 
