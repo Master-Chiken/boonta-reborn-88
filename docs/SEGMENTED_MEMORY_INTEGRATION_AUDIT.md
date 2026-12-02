@@ -184,7 +184,7 @@ Source inspection at `N64ModernRuntime@63b808662fc8b604e09552f7c2c8cc7015e8313c`
 3. `librecomp/src/rsp.cpp::recomp::rsp::run_task(uint8_t* rdram, const OSTask* task)` copies the task into `dmem[0xFC0]`, calls `dma_rdram_to_dmem(rdram, 0x0000, task->t.ucode_data, 0xF80 - 1)`, then invokes `ucode_func(rdram, task->t.ucode)`.
 4. The pinned `rsp.hpp` DMA functions use `MEM_B` lvalue reads/writes for the RDRAM side and `RSP_MEM_B` for DMEM. Their original loops have an isolated BE/Dolphin test on a bounded contiguous byte array (run #45888134135). A separate reference adapter now exercises both transfer directions through the opaque segmented-memory token and returns a checked error at the backing boundary (run #45891822170), but the upstream callback path has not yet been switched to it.
 
-The follow-up DMA change now preflights the entire backing range with one checked pointer resolution before copying any byte. Crossing-range host/PPC tests assert destination bytes remain unchanged on failure. This remains reference-adapter coverage; it does not change upstream RSP DMA.
+The follow-up DMA change now preflights every guest byte through the RAM-only checked pointer resolver before copying any byte. This preserves logical transfers across adjacent RDRAM/extension backings while ensuring a later unmapped byte cannot leave a partial destination update. Crossing-range host/PPC tests assert destination bytes remain unchanged on failure. This remains reference-adapter coverage; it does not change upstream RSP DMA.
 
 ### RSP worker fault classification reference — 2026-12-02
 

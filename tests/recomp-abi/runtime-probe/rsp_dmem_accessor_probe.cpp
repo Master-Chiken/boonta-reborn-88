@@ -144,7 +144,7 @@ extern "C" int run_opaque_rsp_dma_probe(uint8_t *rdram_token) {
     }
     const n64_segmented_result crossing_read =
         n64_recomp_rsp_dma_rdram_to_dmem(rdram_token, 0x400, 0xFFF, 8);
-    if (crossing_read != N64_SEGMENTED_RANGE_CROSSES_REGION ||
+    if (crossing_read != N64_SEGMENTED_UNMAPPED_ADDRESS ||
         handle->last_error != sticky_sentinel) {
         handle->last_error = saved_error;
         return 7;
@@ -169,7 +169,7 @@ extern "C" int run_opaque_rsp_dma_probe(uint8_t *rdram_token) {
     const n64_segmented_result crossing_write =
         n64_recomp_rsp_dma_dmem_to_rdram(rdram_token, 0x500, 0xFFF, 8);
     uint8_t last_guest_byte = 0;
-    if (crossing_write != N64_SEGMENTED_RANGE_CROSSES_REGION ||
+    if (crossing_write != N64_SEGMENTED_UNMAPPED_ADDRESS ||
         n64_recomp_try_load_u8(
             rdram_token,
             n64_segmented_sign_extend(UINT32_C(0x80000FFF)),

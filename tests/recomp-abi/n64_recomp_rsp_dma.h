@@ -22,6 +22,32 @@
 #error "Include the target-adapted pinned RSP DMEM accessor before this header"
 #endif
 
+static inline n64_segmented_result n64_recomp_rsp_dma_preflight_guest_span(
+    uint8_t *rdram_token,
+    uint32_t guest_address,
+    uint32_t byte_count,
+    n64_segmented_access access)
+{
+    /*
+     * A DMA can legitimately span adjacent logical RDRAM/extension backings.
+     * Resolve each byte first so the entire operation is known to be RAM-backed
+     * before its destination is modified. No resolved pointer escapes.
+     */
+    for (uint32_t i = 0; i < byte_count; ++i) {
+        void *host_byte = NULL;
+        const n64_segmented_result result = n64_recomp_try_to_host_pointer(
+            rdram_token,
+            n64_segmented_sign_extend(guest_address + i),
+            1,
+            access,
+            &host_byte);
+        if (result != N64_SEGMENTED_OK) {
+            return result;
+        }
+    }
+    return N64_SEGMENTED_OK;
+}
+
 static inline n64_segmented_result n64_recomp_rsp_dma_rdram_to_dmem(
     uint8_t *rdram_token,
     uint32_t dmem_address,
@@ -43,21 +69,26 @@ static inline n64_segmented_result n64_recomp_rsp_dma_rdram_to_dmem(
     aligned_dram_address = dram_address & UINT32_C(0xFFFFF8);
     const uint32_t guest_address =
         UINT32_C(0x80000000) + aligned_dram_address;
-    void *host_source = NULL;
-    const n64_segmented_result result = n64_recomp_try_to_host_pointer(
-        rdram_token, n64_segmented_sign_extend(guest_address), byte_count,
-        N64_SEGMENTED_ACCESS_READ, &host_source);
-    if (result != N64_SEGMENTED_OK) {
-        return result;
+    const n64_segmented_result preflight =
+        n64_recomp_rsp_dma_preflight_guest_span(
+            rdram_token, guest_address, byte_count, N64_SEGMENTED_ACCESS_READ);
+    if (preflight != N64_SEGMENTED_OK) {
+        return preflight;
     }
 
     /*
-     * The complete guest span is validated before touching DMEM. The map and
-     * backing allocation must remain stable for this synchronous byte loop.
+     * Every guest byte was validated before touching DMEM. With the memory
+     * snapshot/backings held stable for this synchronous helper, these reads
+     * cannot fail after preflight.
      */
-    const uint8_t *source = (const uint8_t *)host_source;
     for (uint32_t i = 0; i < byte_count; ++i) {
-        RSP_MEM_BU(i, dmem_address) = source[i];
+        uint8_t value = 0;
+        const n64_segmented_result result = n64_recomp_try_load_u8(
+            rdram_token, n64_segmented_sign_extend(guest_address + i), &value);
+        if (result != N64_SEGMENTED_OK) {
+            return result;
+        }
+        RSP_MEM_BU(i, dmem_address) = value;
     }
     return N64_SEGMENTED_OK;
 }
@@ -83,21 +114,26 @@ static inline n64_segmented_result n64_recomp_rsp_dma_dmem_to_rdram(
     aligned_dram_address = dram_address & UINT32_C(0xFFFFF8);
     const uint32_t guest_address =
         UINT32_C(0x80000000) + aligned_dram_address;
-    void *host_destination = NULL;
-    const n64_segmented_result result = n64_recomp_try_to_host_pointer(
-        rdram_token, n64_segmented_sign_extend(guest_address), byte_count,
-        N64_SEGMENTED_ACCESS_WRITE, &host_destination);
-    if (result != N64_SEGMENTED_OK) {
-        return result;
+    const n64_segmented_result preflight =
+        n64_recomp_rsp_dma_preflight_guest_span(
+            rdram_token, guest_address, byte_count, N64_SEGMENTED_ACCESS_WRITE);
+    if (preflight != N64_SEGMENTED_OK) {
+        return preflight;
     }
 
     /*
-     * The complete destination span is validated before the first RDRAM byte
-     * is changed. The host pointer is never retained after this call returns.
+     * Every destination byte was validated before the first RDRAM write.
+     * Re-resolving during the copy keeps the token opaque and uses the same
+     * typed byte accessor as the preflight contract.
      */
-    uint8_t *destination = (uint8_t *)host_destination;
     for (uint32_t i = 0; i < byte_count; ++i) {
-        destination[i] = RSP_MEM_BU(i, dmem_address);
+        const n64_segmented_result result = n64_recomp_try_store_u8(
+            rdram_token,
+            n64_segmented_sign_extend(guest_address + i),
+            RSP_MEM_BU(i, dmem_address));
+        if (result != N64_SEGMENTED_OK) {
+            return result;
+        }
     }
     return N64_SEGMENTED_OK;
 }

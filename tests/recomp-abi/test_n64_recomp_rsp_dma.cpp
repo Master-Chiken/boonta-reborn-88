@@ -68,7 +68,7 @@ int main()
     }
     const n64_segmented_result read_failure =
         n64_recomp_rsp_dma_rdram_to_dmem(token, 0x200, 0xFF, 8);
-    assert(read_failure == N64_SEGMENTED_RANGE_CROSSES_REGION);
+    assert(read_failure == N64_SEGMENTED_UNMAPPED_ADDRESS);
     for (std::uint32_t i = 0; i < 9; ++i) {
         assert(RSP_MEM_BU(i, 0x200) == UINT8_C(0x5A));
     }
@@ -83,7 +83,7 @@ int main()
     }
     const n64_segmented_result write_failure =
         n64_recomp_rsp_dma_dmem_to_rdram(token, 0x300, 0xFF, 8);
-    assert(write_failure == N64_SEGMENTED_RANGE_CROSSES_REGION);
+    assert(write_failure == N64_SEGMENTED_UNMAPPED_ADDRESS);
     std::uint8_t last_byte = 0;
     assert(n64_recomp_try_load_u8(token, last_guest_byte, &last_byte) ==
            N64_SEGMENTED_OK);
