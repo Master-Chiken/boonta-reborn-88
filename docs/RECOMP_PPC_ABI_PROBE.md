@@ -288,11 +288,18 @@ This proves the extracted scalar helpers and DMA copy loops with bounded synthet
 
 ### Opaque segmented-memory RSP DMA adapter — run 45892145434
 
-A separate clean-room prototype, `tests/recomp-abi/n64_recomp_rsp_dma.h`, now connects the tested pinned `RSP_MEM_BU` DMEM accessor to the existing opaque `n64_recomp_memory_api.h`. Its RDRAM↔DMEM byte loops use `n64_recomp_load_u8` and `n64_recomp_store_u8`; the token is never treated as a host array. The loop preserves the pinned runtime's inclusive length and 8-byte DRAM alignment, checks the 4 KiB DMEM bounds, and propagates segmented-memory errors.
+A separate clean-room prototype, `tests/recomp-abi/n64_recomp_rsp_dma.h`, now connects the tested pinned `RSP_MEM_BU` DMEM accessor to the existing opaque `n64_recomp_memory_api.h`. Its latest RDRAM↔DMEM byte loops use `n64_recomp_try_load_u8` and `n64_recomp_try_store_u8`; the token is never treated as a host array, and the bridge no longer reads or writes the shared legacy `last_error` slot. The loop preserves the pinned runtime's inclusive length and 8-byte DRAM alignment, checks the 4 KiB DMEM bounds, and returns each segmented-memory status directly.
 
-The Dolphin probe runs this adapter against the physically separate `segmented_rdram` backing used by `run_segmented_probe`. It verifies both transfer directions and the resulting bytes, then attempts a transfer beyond the backing buffer and checks that `N64_SEGMENTED_UNMAPPED_ADDRESS` is returned and retained as the handle's last error. Run [#45892145434](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45892145434) passed host tests, GameCube/Wii cross-compilation, DOL linking and Dolphin execution.
+The historical Dolphin probe ran this adapter against the physically separate `segmented_rdram` backing used by `run_segmented_probe`. It verified both transfer directions and the resulting bytes, then attempted a transfer beyond the backing buffer and checked the `last_error`-based failure result. Run [#45892145434](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45892145434) passed host tests, GameCube/Wii cross-compilation, DOL linking and Dolphin execution.
 
 This is an integration prototype, not a patch to upstream `rsp.hpp` or `recomp::rsp::run_task`. It proves the copy algorithm can use the opaque handle safely; the real runtime task callback chain still needs to call it instead of its raw `MEM_B` pointer-lvalue DMA helpers.
+### Status-returning RSP DMA follow-up — 2026-12-02
+
+Commit `240243829b73092df04de24affa5d0d6afb525ad` changes both directions of the clean-room DMA bridge to `n64_recomp_try_load_u8` / `n64_recomp_try_store_u8`. It no longer reads or writes the shared legacy error slot. The PPC probe seeds a sentinel error state and checks that successful transfers and both read/write backing-boundary failures preserve it. The readback check also uses `n64_recomp_try_load_u8` rather than the legacy helper.
+
+A new strict C++ host test, `tests/recomp-abi/test_n64_recomp_rsp_dma.cpp`, covers successful RDRAM↔DMEM byte transfers, 8-byte DRAM alignment, inclusive length, DMEM bounds, unmapped read/write failures and unchanged shared error state. The workflow compiles and runs it. The code and CI wiring have been committed, but no Actions run for these follow-up commits was visible when this note was authored; this follow-up must not be described as CI-passed until that run completes.
+
+The adapter remains a clean-room test seam. This change does not patch the pinned upstream `rsp.hpp`, the real `recomp::rsp::run_task()` path or any production device model.
 ### Checked guest byte copies and pinned OSTask resolution — run 45892729669
 
 The opaque memory API now exposes `n64_recomp_copy_from_guest` and `n64_recomp_copy_to_guest` for raw byte spans. They resolve one complete RAM-backed guest range, copy with overlap-safe semantics, preserve the byte sequence, and reject MMIO, ROM, unmapped addresses or ranges crossing a backing region. Successful operations clear the handle error; failures are recorded with the guest address, length and read/write direction.
