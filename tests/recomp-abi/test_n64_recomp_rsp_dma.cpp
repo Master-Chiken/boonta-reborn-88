@@ -1,7 +1,4 @@
-#include "n64_recomp_rsp_dma.h"
-
-#include <array>
-#include <cassert>
+#include <cstddef>
 #include <cstdint>
 
 static std::uint8_t test_dmem[0x1000];
@@ -9,6 +6,10 @@ static std::uint8_t test_dmem[0x1000];
     (test_dmem[(static_cast<std::uint32_t>(offset) + \
                 static_cast<std::uint32_t>(address)) & UINT32_C(0x0FFF)])
 
+#include "n64_recomp_rsp_dma.h"
+
+#include <array>
+#include <cassert>
 static_assert(sizeof(test_dmem) == 0x1000, "RSP DMEM must be 4 KiB");
 
 int main()
@@ -40,7 +41,7 @@ int main()
     const std::array<std::uint8_t, 4> expected_read = {
         UINT8_C(0x10), UINT8_C(0x21), UINT8_C(0x32), UINT8_C(0x43)
     };
-    for (std::uint32_t i = 0; i < expected_read.size(); ++i) {
+    for (std::size_t i = 0; i < expected_read.size(); ++i) {
         assert(RSP_MEM_BU(i, 0x100) == expected_read[i]);
     }
     assert(handle.last_error == sticky);
@@ -48,12 +49,12 @@ int main()
     const std::array<std::uint8_t, 4> expected_write = {
         UINT8_C(0xA0), UINT8_C(0xB1), UINT8_C(0xC2), UINT8_C(0xD3)
     };
-    for (std::uint32_t i = 0; i < expected_write.size(); ++i) {
+    for (std::size_t i = 0; i < expected_write.size(); ++i) {
         RSP_MEM_BU(i, 0x110) = expected_write[i];
     }
     assert(n64_recomp_rsp_dma_dmem_to_rdram(token, 0x110, 0x0F, 3) ==
            N64_SEGMENTED_OK);
-    for (std::uint32_t i = 0; i < expected_write.size(); ++i) {
+    for (std::size_t i = 0; i < expected_write.size(); ++i) {
         assert(rdram[8 + i] == expected_write[i]);
     }
     assert(handle.last_error == sticky);
