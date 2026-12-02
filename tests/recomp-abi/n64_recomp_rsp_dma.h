@@ -6,7 +6,8 @@
  * RDRAM context. This is deliberately separate from upstream rsp.hpp:
  *   - DMEM lane access uses the pinned RSP_MEM_BU accessor supplied by the
  *     caller's target-adapted test header;
- *   - RDRAM access uses checked n64_recomp_load_u8/store_u8 operations;
+ *   - RDRAM access uses status-returning n64_recomp_try_load_u8/try_store_u8
+ *     operations, so it never reads or writes the shared legacy last_error;
  *   - no host pointer arithmetic is performed on the opaque token.
  *
  * The address alignment, inclusive length and 4 KiB DMEM bounds match the
@@ -40,15 +41,14 @@ static inline n64_segmented_result n64_recomp_rsp_dma_rdram_to_dmem(
     for (uint32_t i = 0; i < byte_count; ++i) {
         const uint32_t guest_address =
             UINT32_C(0x80000000) + aligned_dram_address + i;
-        const uint64_t value = n64_recomp_load_u8(
-            rdram_token, n64_segmented_sign_extend(guest_address));
-        const n64_segmented_result result =
-            n64_recomp_memory_last_error(rdram_token);
+        uint8_t value = 0;
+        const n64_segmented_result result = n64_recomp_try_load_u8(
+            rdram_token, n64_segmented_sign_extend(guest_address), &value);
 
         if (result != N64_SEGMENTED_OK) {
             return result;
         }
-        RSP_MEM_BU(i, dmem_address) = (uint8_t)value;
+        RSP_MEM_BU(i, dmem_address) = value;
     }
     return N64_SEGMENTED_OK;
 }
@@ -76,7 +76,7 @@ static inline n64_segmented_result n64_recomp_rsp_dma_dmem_to_rdram(
         const uint32_t guest_address =
             UINT32_C(0x80000000) + aligned_dram_address + i;
         const uint8_t value = RSP_MEM_BU(i, dmem_address);
-        const n64_segmented_result result = n64_recomp_store_u8(
+        const n64_segmented_result result = n64_recomp_try_store_u8(
             rdram_token, n64_segmented_sign_extend(guest_address), value);
 
         if (result != N64_SEGMENTED_OK) {
