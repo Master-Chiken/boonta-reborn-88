@@ -184,6 +184,13 @@ Source inspection at `N64ModernRuntime@63b808662fc8b604e09552f7c2c8cc7015e8313c`
 3. `librecomp/src/rsp.cpp::recomp::rsp::run_task(uint8_t* rdram, const OSTask* task)` copies the task into `dmem[0xFC0]`, calls `dma_rdram_to_dmem(rdram, 0x0000, task->t.ucode_data, 0xF80 - 1)`, then invokes `ucode_func(rdram, task->t.ucode)`.
 4. The pinned `rsp.hpp` DMA functions use `MEM_B` lvalue reads/writes for the RDRAM side and `RSP_MEM_B` for DMEM. Their original loops have an isolated BE/Dolphin test on a bounded contiguous byte array (run #45888134135). A separate reference adapter now exercises both transfer directions through the opaque segmented-memory token and returns a checked error at the backing boundary (run #45891822170), but the upstream callback path has not yet been switched to it.
 
+### RSP worker fault classification reference — 2026-12-02
+
+The pinned RSP ABI defines `RspExitReason::Broke` as normal completion, and `recomp::rsp::run_task()` treats every other exit reason as a failed ucode task. That alone is insufficient for checked guest-memory integration: a generated memory fault may cause the current ucode function to return early with the ordinary `Broke` value. The worker must check a per-task memory-fault frame before accepting that exit as successful.
+
+`tests/recomp-abi/n64_recomp_rsp_execution.hpp` now supplies a clean-room per-native-thread fault scope. Its observer only records faults associated with the scope's opaque token, captures the first fault's result/address/width/access, supports nested scopes, and does not touch the shared `last_error`. `finish(ucode_reason, normal_completion_reason)` gives a recorded memory fault precedence over the ucode exit value; only an un-faulted normal-completion reason becomes `completed`.
+
+`test_n64_recomp_rsp_execution.cpp` covers normal `Broke`, a failed guest load followed by `Broke`, an independent unsupported ucode exit, concurrent workers sharing one handle with different faults, sticky-error preservation, and nested scopes using different tokens. It uses a synthetic exit enum with the pinned `Broke` meaning; it does not call or patch the actual `recomp::rsp::run_task()` implementation.
 ### Asynchronous OSTask ownership in the pinned event queue
 
 The exact `ultramodern/src/events.cpp::submit_rsp_task` implementation resolves the guest address again with `TO_PTR(OSTask, task_)`. It then has two different ownership policies:
@@ -417,6 +424,7 @@ This is evidence for concurrent checked RAM-path use under those conditions. It 
 - [x] Verify pinned `RSP::r128.byte/element/u8/s16/u16` scalar accessor lanes on big-endian PowerPC using the exact extracted union methods with BE index and `may_alias` adapters in the Dolphin DOL (run [#45888134135](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45888134135)). This does not validate vector instruction semantics, VU state fields marked little-endian, or SIMD paths.
 
 - [x] Add a host reference test for by-value asynchronous RSP task records, guest-address preservation, worker-time ucode-data resolution and an explicit stop sentinel; compile the generic queue payload against the exact pinned `OSTask` type for GameCube/Wii.
+- [x] Add a clean-room RSP worker result classifier that makes a checked-memory fault take precedence over a normal `Broke` ucode return; test concurrent per-thread frames, token routing, nested scopes and shared-error preservation. Actual `recomp::rsp::run_task()` integration remains pending.
 - [ ] Integrate the owned RSP task queue item into upstream `events.cpp`; replace queued `OSTask*` values and the null-pointer shutdown sentinel as one change, then validate worker ordering and shutdown.
 - [ ] Replace the real RSP microcode DMA and debug-dump raw-pointer paths with the checked adapter; the current opaque token must never be indexed as raw RDRAM.
 - [ ] Add real PI/MMIO device models and integration tests.
