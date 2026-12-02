@@ -1,6 +1,8 @@
 #include "n64_recomp_memory_api.h"
 
 #include <assert.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -41,6 +43,106 @@ static uint64_t synthetic_leaf_address;
 static unsigned synthetic_leaf_continuations;
 static unsigned synthetic_middle_continuations;
 static unsigned synthetic_root_continuations;
+
+typedef struct concurrent_memory_test_args {
+    uint8_t *token;
+    uint64_t address;
+    void *expected_host_pointer;
+    uint32_t seed;
+    uint64_t failing_address;
+    n64_segmented_result expected_fault;
+    n64_segmented_access expected_access;
+    int passed;
+} concurrent_memory_test_args;
+
+static atomic_int concurrent_memory_start = ATOMIC_VAR_INIT(0);
+
+static void *run_concurrent_memory_test(void *opaque)
+{
+    concurrent_memory_test_args *args = (concurrent_memory_test_args *)opaque;
+    uint32_t loaded = 0;
+    uint8_t source[4] = {
+        (uint8_t)(args->seed >> 24),
+        (uint8_t)(args->seed >> 16),
+        (uint8_t)(args->seed >> 8),
+        (uint8_t)args->seed
+    };
+    uint8_t destination[4] = {0, 0, 0, 0};
+    void *resolved = &loaded;
+
+    synthetic_fault_begin();
+    while (atomic_load_explicit(&concurrent_memory_start, memory_order_acquire) == 0) {
+        /* Both workers start their shared-handle access phase together. */
+    }
+
+    /*
+     * Each worker uses a distinct guest word in the same immutable memory-map
+     * snapshot. Repeated checked reads/writes exercise the shared handle while
+     * avoiding an intentional data race on the guest backing bytes.
+     */
+    for (uint32_t i = 0; i < UINT32_C(12000); ++i) {
+        const uint32_t expected = args->seed ^ (i * UINT32_C(0x9E3779B9));
+        if (n64_recomp_try_store_u32(
+                args->token, args->address, expected) != N64_SEGMENTED_OK ||
+            n64_recomp_try_load_u32(
+                args->token, args->address, &loaded) != N64_SEGMENTED_OK ||
+            loaded != expected) {
+            args->passed = 0;
+            synthetic_fault.active = 0;
+            return NULL;
+        }
+    }
+
+    if (n64_recomp_try_copy_to_guest(
+            args->token, args->address + 8, source, sizeof(source)) !=
+        N64_SEGMENTED_OK ||
+        n64_recomp_try_copy_from_guest(
+            args->token, args->address + 8, destination, sizeof(destination)) !=
+        N64_SEGMENTED_OK ||
+        memcmp(source, destination, sizeof(source)) != 0) {
+        args->passed = 0;
+        synthetic_fault.active = 0;
+        return NULL;
+    }
+
+    if (n64_recomp_try_to_host_pointer_aligned(
+            args->token, args->address, sizeof(uint32_t), _Alignof(uint32_t),
+            N64_SEGMENTED_ACCESS_READ, &resolved) != N64_SEGMENTED_OK ||
+        resolved != args->expected_host_pointer) {
+        args->passed = 0;
+        synthetic_fault.active = 0;
+        return NULL;
+    }
+
+    /* Different faults must be observed independently in each native thread. */
+    if (args->expected_access == N64_SEGMENTED_ACCESS_READ) {
+        if (n64_recomp_try_load_u32(
+                args->token, args->failing_address, &loaded) !=
+            args->expected_fault) {
+            args->passed = 0;
+            synthetic_fault.active = 0;
+            return NULL;
+        }
+    } else {
+        if (n64_recomp_try_store_u32(
+                args->token, args->failing_address, UINT32_C(0xBAD0BAD0)) !=
+            args->expected_fault) {
+            args->passed = 0;
+            synthetic_fault.active = 0;
+            return NULL;
+        }
+    }
+
+    args->passed =
+        synthetic_fault.failed &&
+        synthetic_fault.result == args->expected_fault &&
+        synthetic_fault.guest_address == args->failing_address &&
+        synthetic_fault.width == 4 &&
+        synthetic_fault.access == args->expected_access;
+
+    synthetic_fault.active = 0;
+    return NULL;
+}
 
 static void synthetic_fault_observer(
     void *context,
@@ -159,6 +261,8 @@ int main(void)
     n64_recomp_memory_handle misaligned_handle;
     uint8_t *misaligned_token;
     uint8_t *saved_rdram;
+    pthread_t concurrent_threads[2];
+    concurrent_memory_test_args concurrent_args[2];
 
     memset(&memory, 0, sizeof(memory));
     memset(&callbacks, 0, sizeof(callbacks));
@@ -509,6 +613,42 @@ int main(void)
     assert(n64_recomp_store_u32(token, N64_ADDR(0x80000108), 0x87654321) ==
            N64_SEGMENTED_OK);
     assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_OK);
+
+    /*
+     * Two native threads share one immutable memory handle and fault-observer
+     * callback but use disjoint guest byte ranges. Each thread has its own
+     * _Thread_local fault frame and injects a different failure at the end.
+     * This exercises the checked APIs without concurrent writes to the same
+     * guest bytes and verifies that the shared legacy error slot stays inert.
+     */
+    memset(concurrent_args, 0, sizeof(concurrent_args));
+    concurrent_args[0].token = token;
+    concurrent_args[0].address = N64_ADDR(0x80000500);
+    concurrent_args[0].expected_host_pointer = rdram + 0x500;
+    concurrent_args[0].seed = UINT32_C(0x11112222);
+    concurrent_args[0].failing_address = N64_ADDR(0x80004000);
+    concurrent_args[0].expected_fault = N64_SEGMENTED_UNMAPPED_ADDRESS;
+    concurrent_args[0].expected_access = N64_SEGMENTED_ACCESS_READ;
+    concurrent_args[1].token = token;
+    concurrent_args[1].address = N64_ADDR(0x80000600);
+    concurrent_args[1].expected_host_pointer = rdram + 0x600;
+    concurrent_args[1].seed = UINT32_C(0x33334444);
+    concurrent_args[1].failing_address = N64_ADDR(0xB0000000);
+    concurrent_args[1].expected_fault = N64_SEGMENTED_READ_ONLY;
+    concurrent_args[1].expected_access = N64_SEGMENTED_ACCESS_WRITE;
+
+    handle.last_error = N64_SEGMENTED_CALLBACK_FAILED;
+    atomic_store_explicit(&concurrent_memory_start, 0, memory_order_relaxed);
+    assert(pthread_create(&concurrent_threads[0], NULL,
+                          run_concurrent_memory_test, &concurrent_args[0]) == 0);
+    assert(pthread_create(&concurrent_threads[1], NULL,
+                          run_concurrent_memory_test, &concurrent_args[1]) == 0);
+    atomic_store_explicit(&concurrent_memory_start, 1, memory_order_release);
+    assert(pthread_join(concurrent_threads[0], NULL) == 0);
+    assert(pthread_join(concurrent_threads[1], NULL) == 0);
+    assert(concurrent_args[0].passed);
+    assert(concurrent_args[1].passed);
+    assert(n64_recomp_memory_last_error(token) == N64_SEGMENTED_CALLBACK_FAILED);
 
     puts("Opaque N64Recomp memory-context adapter: PASS");
     return 0;
