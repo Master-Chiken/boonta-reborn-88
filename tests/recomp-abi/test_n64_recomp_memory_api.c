@@ -55,6 +55,7 @@ typedef struct concurrent_memory_test_args {
     int passed;
 } concurrent_memory_test_args;
 
+static void synthetic_fault_begin(void);
 static atomic_int concurrent_memory_start = ATOMIC_VAR_INIT(0);
 
 static void *run_concurrent_memory_test(void *opaque)
