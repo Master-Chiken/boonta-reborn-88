@@ -162,6 +162,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Each Actions run step is a separate shell; restore the pinned runtime path here.
+          runtime_dir="$RUNNER_TEMP/N64ModernRuntime"
+          test "$(git -C "$runtime_dir" rev-parse HEAD)" = "63b808662fc8b604e09552f7c2c8cc7015e8313c"
           export PATH="$DEVKITPPC/bin:$PATH"
           mkdir -p "$RUNNER_TEMP/recomp-abi-build"
           header_dir="$RUNNER_TEMP/N64Recomp/include"
