@@ -14,6 +14,8 @@ Workflow [#47149954326](https://github.com/Master-Chiken/boonta-reborn-88/action
 
 The same run confirms a workflow-only correction: the pinned runtime path is now re-established and SHA-verified in the separate cross-compile shell step. The previous run failed before compiler invocation because a shell variable did not survive between Actions steps. No upstream runtime source or generated Racer code was changed by that fix or by these tests.
 
+The follow-up documentation commits were rechecked on current audit head `dd543b512e467f2915d7d08919a5888090440c6a` by workflow [#47151712057](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/47151712057): all three jobs passed again and the Dolphin DOL reached `probe_pass_marker`. This later run adds no new code coverage beyond the test commit above; it confirms the final documented branch head remains green.
+
 
 
 ## Source revisions inspected
