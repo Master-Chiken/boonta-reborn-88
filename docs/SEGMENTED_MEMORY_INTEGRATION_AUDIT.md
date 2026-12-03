@@ -4,6 +4,18 @@ Date: 2026-11-25
 
 This audit follows the host and Dolphin validation of the clean-room segmented address-space model in `tests/recomp-abi/n64_segmented_memory.h`. It records where the pinned runtime still assumes a single contiguous host `rdram` buffer and separates safe interception points from paths that bypass the memory macros.
 
+## Latest reference-probe CI — 2026-12-03
+
+Workflow [#47149954326](https://github.com/Master-Chiken/boonta-reborn-88/actions/runs/47149954326) passed all three jobs on `9f893bc6d66b374e67296abbc216d6c402a2b778`:
+
+- Host tests passed, including the status-returning RSP DMA bridge across the adjacent logical RDRAM/extension boundary, the by-value RSP task queue ownership model, and the per-thread RSP memory-fault result classifier.
+- The exact pinned N64Recomp header and `OSTask` queue-payload instantiation cross-compiled for GameCube and Wii. The resulting objects were ELF32, big-endian PowerPC.
+- The standalone GameCube DOL linked and ran in Dolphin; GDB reached `probe_start_marker` then `probe_pass_marker`. Its RSP DMA checks cover mapped transfers plus unmapped read/write failure atomicity and unchanged legacy error state; the successful 8 MiB RDRAM-to-extension transfer in both directions is covered by the host test, not by this small DOL backing.
+
+The same run confirms a workflow-only correction: the pinned runtime path is now re-established and SHA-verified in the separate cross-compile shell step. The previous run failed before compiler invocation because a shell variable did not survive between Actions steps. No upstream runtime source or generated Racer code was changed by that fix or by these tests.
+
+
+
 ## Source revisions inspected
 
 - `dguillot-gh/N64Recomp` header: [`36286fb9a96f325a64b3c600131ba00af44654fc`](https://github.com/dguillot-gh/N64Recomp/blob/36286fb9a96f325a64b3c600131ba00af44654fc/include/recomp.h)
@@ -424,11 +436,11 @@ The worker-result helper and its strict host test have been committed, but the l
 - [x] Add a clean-room RSP DMEM scalar lane adapter with little-/big-endian host selection and host/PPC tests for 8/16/32-bit access, low-half stores and 4 KiB wrap (run [#86](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45689096458)).
 - [x] Execute the pinned `rsp.hpp` `RSP_MEM_B/BU`, word/halfword load/store helpers plus original `dma_rdram_to_dmem` and `dma_dmem_to_rdram` definitions through the BE-adapted DOL copy; verify signed/unsigned scalar access, 4 KiB wrap, inclusive DMA lengths and both transfer directions on Dolphin (run [#45888134135](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45888134135)). This is bounded synthetic RDRAM/DMEM execution, not `run_task`, IMEM or microcode validation.
 - [x] Exercise the separate opaque-context DMA bridge `n64_recomp_rsp_dma.h` from `run_segmented_probe()` with non-contiguous RDRAM/extension/mod/heap backing; verify both transfer directions, alignment/inclusive length, DMEM bounds, mapped-to-unmapped RDRAM failure and legacy error clearing (Dolphin run [#45892145434](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45892145434)). This validates the historical adapter behavior only; the upstream `rsp.hpp`/`run_task` call chain remains unmodified.
-- [x] Migrate the clean-room RSP DMA bridge to `n64_recomp_try_load_u8/try_store_u8`; add a strict host test and PPC probe checks proving successful and failed transfers leave the shared legacy `last_error` unchanged and that unmapped full-span failures do not partially modify DMEM or RDRAM. The upstream `rsp.hpp`/`run_task` path remains unmodified.
+- [x] Migrate the clean-room RSP DMA bridge to `n64_recomp_try_load_u8/try_store_u8`; add a strict host test proving successful RDRAM↔extension transfers across the 8 MiB boundary in both directions, plus alignment/inclusive-length checks, unchanged shared `last_error`, and no partial mutation on unmapped spans. The PPC DOL validates unmapped read/write failure atomicity and unchanged shared error state. Workflow [#47149954326](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/47149954326) passes; upstream `rsp.hpp`/`run_task` remains unmodified.
 - [x] Verify pinned `RSP::r128.byte/element/u8/s16/u16` scalar accessor lanes on big-endian PowerPC using the exact extracted union methods with BE index and `may_alias` adapters in the Dolphin DOL (run [#45888134135](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/45888134135)). This does not validate vector instruction semantics, VU state fields marked little-endian, or SIMD paths.
 
 - [x] Add a host reference test for by-value asynchronous RSP task records, guest-address preservation, worker-time ucode-data resolution and an explicit stop sentinel; compile the generic queue payload against the exact pinned `OSTask` type for GameCube/Wii.
-- [ ] Validate the clean-room RSP worker result classifier in CI: a checked-memory fault must take precedence over a normal `Broke` ucode return; tests cover concurrent per-thread frames, token routing, nested scopes, first-fault preservation and shared-error preservation. Actual `recomp::rsp::run_task()` integration remains pending.
+- [x] Validate the clean-room RSP worker result classifier in host CI: a checked-memory fault takes precedence over a normal `Broke` ucode return; tests cover concurrent per-thread frames, token routing, nested scopes, first-fault preservation and shared-error preservation. This is the reference wrapper only; actual `recomp::rsp::run_task()` integration remains pending (workflow [#47149954326](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/47149954326)).
 - [ ] Integrate the owned RSP task queue item into upstream `events.cpp`; replace queued `OSTask*` values and the null-pointer shutdown sentinel as one change, then validate worker ordering and shutdown.
 - [ ] Replace the real RSP microcode DMA and debug-dump raw-pointer paths with the checked adapter; the current opaque token must never be indexed as raw RDRAM.
 - [ ] Add real PI/MMIO device models and integration tests.
