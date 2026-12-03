@@ -358,6 +358,17 @@ These paths copy or consume data before returning, so they should migrate to `tr
 
 These are good early migration targets once the typed API exists. They still need explicit range checks, correct endian widths, MMIO rejection/dispatch, and fault propagation.
 
+### PI / save worker: synchronous guest copy, deferred native-buffer write
+
+The pinned `librecomp/src/pi.cpp` confirms that the current PI path is synchronous despite a source comment `// TODO asynchronous transfer` inside `do_dma()`:
+
+- ROM reads in `do_rom_read()` copy each byte from the ROM image to the guest destination with `MEM_B` before `do_dma()` enqueues the PI completion message and returns.
+- SRAM reads/writes call `save_read()` / `save_write()` synchronously. `save_write()` reads guest RDRAM into the native `save_context.save_buffer` while holding the buffer mutex, then signals the saving thread. The saving worker waits on a semaphore and writes only the native save buffer to disk; it does not dereference the guest RDRAM address after the transfer returns. `save_read()` copies from that native buffer back into guest RDRAM before returning.
+- `saving_thread_func(RDRAM_ARG1)` receives the raw RDRAM parameter for ABI convenience but the worker body does not use it. It only waits for save-buffer updates, writes the native vector, handles control-generation synchronization and exits when `exited` is set. `join_saving_thread()` joins this worker before the runtime frees RDRAM.
+- The external message queue in `ultramodern/src/mesgqueue.cpp` stores the guest `PTR(OSMesgQueue)` value in `QueuedMessage`, not a resolved host `OSMesgQueue*`; it calls `do_send(PASS_RDRAM ...)` when the message is dequeued, so the queue structure is resolved at delivery time. This avoids retaining a raw host pointer in the queue, but the memory context and the guest queue storage must still remain valid until delivery; delayed messages should be rejected/cleared on a run-generation boundary if guest queue memory is being replaced.
+
+This makes PI/save a reasonable early migration target for checked copies: replace the synchronous ROM/EEPROM/SRAM `MEM_B` loops with prevalidated byte-span or DMA copy helpers; keep the save worker operating only on its native snapshot buffer. Do not mark the PI device path implemented: ROM reads are a simple synchronous fixture, ROM writes are unimplemented, PI DMA alignment/interrupt semantics are marked TODO, and there is no real PI/MMIO register model. If PI DMA is later made asynchronous, it must copy the guest payload into owned storage or carry a guest address plus an explicit backing lease until transfer completion; it must not retain an unpinned host pointer.
+
 ### 5. Memory-window reservation
 
 [`recomp.cpp`](https://github.com/N64Recomp/N64ModernRuntime/blob/63b808662fc8b604e09552f7c2c8cc7015e8313c/librecomp/src/recomp.cpp#L831-L856) reserves a large virtual address window, commits/protects `mem_size`, and relies on direct base-plus-offset addressing and protected pages to catch invalid accesses. A Wii implementation cannot assume desktop `mmap`/`VirtualAlloc` semantics. The target needs bounded MEM1/MEM2 backing, explicit guest-region translation, and distinct MMIO/ROM/invalid outcomes. The logical 512 MiB N64 KSEG0 range is not a request to allocate 512 MiB of physical memory.
