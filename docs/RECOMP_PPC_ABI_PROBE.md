@@ -1,7 +1,7 @@
 # PowerPC ABI probe for the N64Recomp header
 
 Date: 2026-11-25  
-Status: the pinned header requires a clean-room 64x64-to-128 multiply fallback, target-endian scalar memory lanes and a big-endian FPR layout adapter for devkitPPC. **Host tests, GameCube/Wii cross-compilation, DOL linking, segmented-map execution, opaque-context scalar/DMA access, checked guest byte-span copies, and pinned `OSTask` object resolution all pass** in workflow run [#45892729669](https://github.com/Master-Chiken/boonta-reborn-88/actions/runs/45892729669) on implementation commit `b8d59afd1b4b490c5394e3dafb9afe1bb435855a`. The synthetic GameCube DOL reached GDB `probe_pass_marker` under Dolphin. This remains reference-adapter evidence only: the full upstream runtime and generated Racer code remain unmodified and unintegrated. No physical Wii, physical GameCube, full RSP task/microcode path, GX renderer, audio or controller integration has been validated.
+Status: the pinned header requires a clean-room 64x64-to-128 multiply fallback, target-endian scalar lanes and a big-endian FPR layout adapter for devkitPPC. **Host tests (including the RSP task-snapshot model and status-returning DMA boundary tests), GameCube/Wii cross-compilation, native GameCube DOL linking and Dolphin execution pass** in workflow [#47149954326](https://github.com/Master-Chiken/boonta-reborn-88/actions/runs/47149954326) on commit `9f893bc6d66b374e67296abbc216d6c402a2b778`. The GameCube and Wii compile probes report ELF32, big-endian PowerPC; GDB reaches `probe_pass_marker`. This remains reference-adapter evidence only: upstream N64Recomp/N64ModernRuntime and generated Racer code are not integrated with the segmented token. No physical Wii, physical GameCube, full RSP task/microcode path, GX renderer, audio or controller integration has been validated.
 
 ## Question
 
@@ -299,7 +299,15 @@ The clean-room DMA bridge uses a two-phase transfer: it first checks every guest
 
 The strict host DMA test now verifies successful RDRAM-to-extension and extension-to-RDRAM transfers across the 8 MiB boundary, in addition to the prior bounds, alignment, inclusive-length, partial-write prevention and sticky-error checks. The PPC probe also checks that failed read and write transfers leave the DMEM destination and final mapped RDRAM byte unchanged.
 
-The code and workflow are committed, but no Actions run for these follow-up commits was visible when this note was authored. The updated tests remain **awaiting CI validation**. This adapter does not patch upstream `rsp.hpp` or `recomp::rsp::run_task()`.
+Workflow [#47149954326](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/47149954326) validates the current follow-up: host DMA tests, GameCube/Wii cross-compilation, native DOL linking and Dolphin execution all pass. The host test verifies successful transfers across the adjacent 8 MiB RDRAM/extension boundary in both directions, plus alignment, inclusive length, DMEM bounds, and no partial destination mutation on unmapped failures. The DOL checks the status-returning failure path leaves DMEM/RDRAM sentinels unchanged and preserves the shared legacy error slot. The adapter still does not patch upstream `rsp.hpp` or `recomp::rsp::run_task()`.
+
+### Asynchronous RSP task queue payload — reference contract, run 47149954326
+
+`tests/recomp-abi/n64_recomp_rsp_task_queue_item.hpp` defines a trivially-copyable queue item with a by-value task record and an explicit `task` / `stop` discriminator. Guest buffer fields remain 32-bit N64 addresses; the payload contains no retained host pointer into RDRAM.
+
+The strict host test `test_n64_recomp_rsp_task_snapshot.cpp` uses a 64-byte field-for-field mirror of the pinned `OSTask` ABI and a blocking producer/consumer test queue. It enqueues the task, overwrites the producer's original task record and source buffer, then starts the consumer. It verifies the queued task header and guest addresses are preserved, the worker resolves the ucode-data bytes from the memory token only at consumption time, and an explicit `Stop` item is distinguishable from a task. The GameCube/Wii compile probe instantiates the same template with the exact pinned `OSTask` declaration and asserts its size, copyability and 32-bit guest-address field.
+
+Workflow [#47149954326](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/47149954326) passes the host test and the pinned-ABI compile checks for both targets. This is a queue-ownership reference test, not an integration test: it does not instantiate the runtime's `moodycamel::BlockingConcurrentQueue`, modify `events.cpp`, or execute the real SP task worker. The upstream non-graphics queue still stores `OSTask*` and uses `nullptr` as its stop sentinel.
 
 ### Checked guest byte copies and pinned OSTask resolution — run 45892729669
 
