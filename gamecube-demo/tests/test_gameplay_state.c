@@ -984,14 +984,20 @@ static void race_order_and_finish_tests(void) {
  boonta_race_session_finish_if_complete(&state, 3U);
  assert(state.session_phase == BOONTA_RACE_SESSION_RESULTS);
  assert(nearf(state.player_finish_seconds, 41.0f));
- assert(state.finish_position == 2U);
+ assert(nearf(state.player_finish_progress, 75.0f));
+ assert(nearf(state.rival_finish_progress[2], 80.0f));
+ /* Rival 0 finished earlier; rival 2 remained ahead on measured route progress. */
+ assert(state.finish_position == 3U);
  assert(!boonta_race_session_should_advance(&state));
 
- /* Equal times tie; results remain frozen even if live distance changes. */
- assert(boonta_race_finish_position_at(&state, 39.0f) == 1U);
+ /* Equal finish times tie; captured classification ignores later live-state changes. */
+ assert(boonta_race_finish_position_at(&state, 39.0f) == 2U);
  assert(boonta_race_finish_position_at(&state, NAN) == 0U);
  state.distance = 500.0f;
- assert(state.finish_position == 2U);
+ state.route_progress = 999.0f;
+ state.rival_progress[2] = 0.0f;
+ assert(boonta_race_finish_position_at(&state, 41.0f) == 3U);
+ assert(state.finish_position == 3U);
 
  boonta_race_state_reset(&state);
  assert(state.finish_position == 0U);
@@ -1025,11 +1031,13 @@ static void race_state_reset_tests(void) {
  state.overtake_count = 7U;
  state.session_phase = BOONTA_RACE_SESSION_RESULTS;
  state.player_finish_seconds = 88.0f;
+ state.player_finish_progress = 350.0f;
  state.finish_position = 4U;
  state.rival_finished_mask = 0x7U;
  for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
   state.rival_z[i] = 8.0f + (float)i;
   state.rival_finish_seconds[i] = 50.0f + (float)i;
+  state.rival_finish_progress[i] = 300.0f + (float)i;
   state.rival_lateral[i] = -1.0f - (float)i;
   state.rival_speed[i] = 0.1f;
  }
@@ -1054,6 +1062,7 @@ static void race_state_reset_tests(void) {
  assert(state.overtake_count == 0U);
  assert(state.lap_times_recorded_mask == 0U);
  assert(nearf(state.player_finish_seconds, 0.0f));
+ assert(nearf(state.player_finish_progress, 0.0f));
  assert(state.finish_position == 0U);
  assert(state.rival_finished_mask == 0U);
  assert(nearf(state.lap_times[0], 0.0f));
@@ -1063,6 +1072,7 @@ static void race_state_reset_tests(void) {
  for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
   assert(nearf(state.rival_z[i], boonta_rival_initial_z(i)));
    assert(nearf(state.rival_finish_seconds[i], 0.0f));
+   assert(nearf(state.rival_finish_progress[i], 0.0f));
 
    assert(nearf(state.rival_progress[i], boonta_rival_initial_progress(i)));
    assert(nearf(state.rival_start_progress[i], boonta_rival_initial_progress(i)));
