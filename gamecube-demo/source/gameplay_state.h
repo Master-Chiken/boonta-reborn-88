@@ -46,6 +46,7 @@ typedef struct {
     int slide_active;
     float rival_z[BOONTA_RIVAL_COUNT];
     float rival_progress[BOONTA_RIVAL_COUNT];
+    float rival_start_progress[BOONTA_RIVAL_COUNT];
     float rival_finish_seconds[BOONTA_RIVAL_COUNT];
     unsigned int rival_finished_mask;
     float rival_lateral[BOONTA_RIVAL_COUNT];
@@ -796,17 +797,18 @@ static inline int boonta_rival_advance_cursor_transaction(
 }
 
 /* Race target preserves each opponent's staggered start-grid offset. */
-static inline float boonta_rival_finish_distance(unsigned int rival_index,
+/* Race finish goal is relative to the cursor-derived grid progress. */
+static inline float boonta_rival_finish_progress(float start_progress,
                                                   float lap_distance,
                                                   unsigned int lap_limit)
 {
-    float finish_distance;
-    if (rival_index >= BOONTA_RIVAL_COUNT || !isfinite(lap_distance) ||
-        lap_distance <= 0.0f || lap_limit == 0U) return 0.0f;
-    finish_distance = boonta_rival_initial_progress(rival_index) +
-                      lap_distance * (float)lap_limit;
-    return isfinite(finish_distance) && finish_distance > 0.0f
-        ? finish_distance : 0.0f;
+    float finish_progress;
+    if (!isfinite(start_progress) || start_progress < 0.0f ||
+        !isfinite(lap_distance) || lap_distance <= 0.0f ||
+        lap_limit == 0U) return 0.0f;
+    finish_progress = start_progress + lap_distance * (float)lap_limit;
+    return isfinite(finish_progress) && finish_progress > 0.0f
+        ? finish_progress : 0.0f;
 }
 
 static inline float boonta_rival_progress_after_frame(float progress,
@@ -871,6 +873,7 @@ static inline void boonta_race_state_reset(BoontaRaceState *state)
     for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
         state->rival_z[i] = boonta_rival_initial_z(i);
         state->rival_progress[i] = boonta_rival_initial_progress(i);
+        state->rival_start_progress[i] = boonta_rival_initial_progress(i);
         state->rival_finish_seconds[i] = 0.0f;
         state->rival_lateral[i] = 0.0f;
         state->rival_speed[i] = boonta_rival_initial_speed(i);
