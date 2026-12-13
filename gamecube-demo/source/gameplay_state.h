@@ -632,7 +632,8 @@ static inline unsigned int boonta_race_finish_position_at(
                 ++position;
             }
         } else if (isfinite(state->player_finish_progress) &&
-                   isfinite(rival_progress) &&
+                   state->player_finish_progress >= 0.0f &&
+                   isfinite(rival_progress) && rival_progress >= 0.0f &&
                    rival_progress > state->player_finish_progress) {
             ++position;
         }
@@ -651,13 +652,13 @@ static inline void boonta_race_session_finish_if_complete(BoontaRaceState *state
 
     state->player_finish_seconds = state->race_seconds;
     state->player_finish_progress = isfinite(state->route_progress) &&
-        state->route_progress >= 0.0f ? state->route_progress : 0.0f;
+        state->route_progress >= 0.0f ? state->route_progress : NAN;
     {
         unsigned int i;
         for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
             state->rival_finish_progress[i] =
                 isfinite(state->rival_progress[i]) && state->rival_progress[i] >= 0.0f
-                    ? state->rival_progress[i] : 0.0f;
+                    ? state->rival_progress[i] : NAN;
         }
     }
     state->finish_position = boonta_race_finish_position_at(
