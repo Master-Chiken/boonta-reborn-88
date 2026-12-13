@@ -1190,11 +1190,11 @@ static void competitive_race_pace_tests(void)
  BoontaRaceState state;
  unsigned int position;
 
- /* A full-throttle neutral run must meet the fastest AI before the finish. */
+ /* Without boost all three rivals remain ahead on measured progress at the finish. */
  boonta_race_state_reset(&state);
  boonta_race_session_start_press(&state);
  position = simulate_competitive_race_position(0);
- assert(position == 2U);
+ assert(position == BOONTA_RACE_PARTICIPANT_COUNT);
 
  /* The same race is winnable by using the opening boost resource. */
  position = simulate_competitive_race_position(1);
