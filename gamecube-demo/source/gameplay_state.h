@@ -796,7 +796,6 @@ static inline int boonta_rival_advance_cursor_transaction(
     return 1;
 }
 
-/* Race target preserves each opponent's staggered start-grid offset. */
 /* Race finish goal is relative to the cursor-derived grid progress. */
 static inline float boonta_rival_finish_progress(float start_progress,
                                                   float lap_distance,
