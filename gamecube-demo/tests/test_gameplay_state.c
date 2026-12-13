@@ -1146,6 +1146,7 @@ static unsigned int simulate_competitive_race_position(int use_opening_boost)
   state.speed = boonta_speed_after_input_scaled(state.speed, 1, 0, 1.0f);
   state.distance = boonta_distance_after_pitch_scaled(
       state.distance, state.speed, boost_active, 0.0f, 1.0f);
+  state.route_progress = state.distance;
   state.lap_count = boonta_lap_count_after_frame(
       state.lap_count, previous_distance, state.distance, lap_distance);
   if (state.lap_count > previous_laps) {
