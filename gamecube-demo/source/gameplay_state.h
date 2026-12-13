@@ -34,6 +34,7 @@ typedef struct {
     float lap_times[BOONTA_RACE_LAP_CAPACITY];
     unsigned int lap_times_recorded_mask;
     float player_finish_seconds;
+    float player_finish_progress;
     unsigned int finish_position;
     float speed;
     float pitch_down;
@@ -48,6 +49,7 @@ typedef struct {
     float rival_progress[BOONTA_RIVAL_COUNT];
     float rival_start_progress[BOONTA_RIVAL_COUNT];
     float rival_finish_seconds[BOONTA_RIVAL_COUNT];
+    float rival_finish_progress[BOONTA_RIVAL_COUNT];
     unsigned int rival_finished_mask;
     float rival_lateral[BOONTA_RIVAL_COUNT];
     float rival_speed[BOONTA_RIVAL_COUNT];
@@ -603,7 +605,12 @@ static inline int boonta_rival_record_finish(BoontaRaceState *state,
     return 1;
 }
 
-/* Equal finish times tie; only strictly earlier finishers rank ahead. */
+/*
+ * Classify only measured race state at the player's finish frame.
+ * Recorded finishers are ordered by finish time (equal times tie); rivals that
+ * have not yet crossed the line are ranked only when their captured route
+ * progress is strictly ahead of the player's captured finish progress.
+ */
 static inline unsigned int boonta_race_finish_position_at(
     const BoontaRaceState *state, float player_finish_seconds)
 {
@@ -618,9 +625,15 @@ static inline unsigned int boonta_race_finish_position_at(
     for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
         const unsigned int bit = 1U << i;
         const float rival_seconds = state->rival_finish_seconds[i];
-        if ((state->rival_finished_mask & bit) != 0U &&
-            isfinite(rival_seconds) && rival_seconds > 0.0f &&
-            rival_seconds < player_finish_seconds) {
+        const float rival_progress = state->rival_finish_progress[i];
+        if ((state->rival_finished_mask & bit) != 0U) {
+            if (isfinite(rival_seconds) && rival_seconds > 0.0f &&
+                rival_seconds < player_finish_seconds) {
+                ++position;
+            }
+        } else if (isfinite(state->player_finish_progress) &&
+                   isfinite(rival_progress) &&
+                   rival_progress > state->player_finish_progress) {
             ++position;
         }
     }
@@ -637,6 +650,16 @@ static inline void boonta_race_session_finish_if_complete(BoontaRaceState *state
     }
 
     state->player_finish_seconds = state->race_seconds;
+    state->player_finish_progress = isfinite(state->route_progress) &&
+        state->route_progress >= 0.0f ? state->route_progress : 0.0f;
+    {
+        unsigned int i;
+        for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
+            state->rival_finish_progress[i] =
+                isfinite(state->rival_progress[i]) && state->rival_progress[i] >= 0.0f
+                    ? state->rival_progress[i] : 0.0f;
+        }
+    }
     state->finish_position = boonta_race_finish_position_at(
         state, state->player_finish_seconds);
     state->session_phase = BOONTA_RACE_SESSION_RESULTS;
@@ -853,6 +876,7 @@ static inline void boonta_race_state_reset(BoontaRaceState *state)
     state->best_lap_seconds = 0.0f;
     state->lap_times_recorded_mask = 0U;
     state->player_finish_seconds = 0.0f;
+    state->player_finish_progress = 0.0f;
     state->finish_position = 0U;
     state->rival_finished_mask = 0U;
     for (i = 0U; i < BOONTA_RACE_LAP_CAPACITY; ++i) {
@@ -874,6 +898,7 @@ static inline void boonta_race_state_reset(BoontaRaceState *state)
         state->rival_progress[i] = boonta_rival_initial_progress(i);
         state->rival_start_progress[i] = boonta_rival_initial_progress(i);
         state->rival_finish_seconds[i] = 0.0f;
+        state->rival_finish_progress[i] = 0.0f;
         state->rival_lateral[i] = 0.0f;
         state->rival_speed[i] = boonta_rival_initial_speed(i);
         state->rival_rivalry[i] = 0U;
