@@ -186,6 +186,11 @@ static void test_course_owned_rival_cursors_use_the_selected_graph(void)
     assert(fabsf(route_distance[0] - initial_offset) < 0.00001f);
     assert(fabsf(route_distance[1] - initial_offset) < 0.00001f);
     assert(isfinite(progress[0]) && isfinite(progress[1]));
+    /* Finish thresholds must use each cursor's normalized grid coordinate. */
+    assert(boonta_rival_finish_progress(
+        progress[0], course->lap_distance, 3U) > progress[0]);
+    assert(boonta_rival_finish_progress(
+        progress[1], course->lap_distance, 3U) > progress[1]);
 
     /* Move both cursors to one metre before the same fork. */
     assert(course->advance_rival_route(course->runtime_context, 0U,
