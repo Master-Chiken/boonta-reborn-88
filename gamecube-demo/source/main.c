@@ -131,6 +131,8 @@ static int reset_rival_route_cursors(void)
         for (rival_index = 0U; rival_index < BOONTA_RIVAL_COUNT; ++rival_index) {
             g_rival_route_cursor_ready[rival_index] = 0;
             g_rival_route_distance[rival_index] = 0.0f;
+            g_race_state.rival_start_progress[rival_index] =
+                g_rival_progress[rival_index];
         }
         return 0;
     }
@@ -148,11 +150,14 @@ static int reset_rival_route_cursors(void)
             isfinite(progress) && progress >= 0.0f) {
             g_rival_route_distance[rival_index] = route_distance;
             g_rival_progress[rival_index] = progress;
+            g_race_state.rival_start_progress[rival_index] = progress;
             g_rival_z[rival_index] = boonta_rival_relative_z_from_progress(
                 g_route_progress, g_rival_progress[rival_index]);
         } else {
             g_rival_route_cursor_ready[rival_index] = 0;
             g_rival_route_distance[rival_index] = 0.0f;
+            g_race_state.rival_start_progress[rival_index] =
+                g_rival_progress[rival_index];
             all_ready = 0;
         }
     }
@@ -1630,8 +1635,9 @@ int main(int argc, char **argv)
                     g_route_progress, g_rival_progress[rival_index]);
                 (void)boonta_rival_record_finish(
                     &g_race_state, rival_index,
-                    boonta_rival_finish_distance(
-                        rival_index, g_current_course->lap_distance, RACE_LAP_LIMIT),
+                    boonta_rival_finish_progress(
+                        g_race_state.rival_start_progress[rival_index],
+                        g_current_course->lap_distance, RACE_LAP_LIMIT),
                     g_race_seconds);
                 rival_event = boonta_rival_event_after_frame(
                     previous_rival_z, g_rival_z[rival_index], g_player_lateral,
