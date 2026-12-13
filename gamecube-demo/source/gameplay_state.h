@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include "route_cursor.h"
 
 #define BOONTA_RIVAL_COUNT 3U
 #define BOONTA_RACE_LAP_CAPACITY 3U
@@ -22,7 +23,9 @@ typedef enum {
  * the exact Y-button restart transition can be exercised by host tests.
  */
 typedef struct {
+    /* Physical route distance drives geometry and movement; route_progress drives race ranking. */
     float distance;
+    float route_progress;
     unsigned int lap_count;
     float race_seconds;
     float lap_seconds;
@@ -31,6 +34,7 @@ typedef struct {
     float lap_times[BOONTA_RACE_LAP_CAPACITY];
     unsigned int lap_times_recorded_mask;
     float player_finish_seconds;
+    float player_finish_progress;
     unsigned int finish_position;
     float speed;
     float pitch_down;
@@ -43,7 +47,9 @@ typedef struct {
     int slide_active;
     float rival_z[BOONTA_RIVAL_COUNT];
     float rival_progress[BOONTA_RIVAL_COUNT];
+    float rival_start_progress[BOONTA_RIVAL_COUNT];
     float rival_finish_seconds[BOONTA_RIVAL_COUNT];
+    float rival_finish_progress[BOONTA_RIVAL_COUNT];
     unsigned int rival_finished_mask;
     float rival_lateral[BOONTA_RIVAL_COUNT];
     float rival_speed[BOONTA_RIVAL_COUNT];
@@ -567,8 +573,8 @@ static inline unsigned int boonta_race_current_position(const BoontaRaceState *s
         const unsigned int bit = 1U << i;
         if ((state->rival_finished_mask & bit) != 0U ||
             (isfinite(state->rival_progress[i]) &&
-             isfinite(state->distance) &&
-             state->rival_progress[i] > state->distance)) {
+             isfinite(state->route_progress) &&
+             state->rival_progress[i] > state->route_progress)) {
             ++position;
         }
     }
@@ -599,7 +605,12 @@ static inline int boonta_rival_record_finish(BoontaRaceState *state,
     return 1;
 }
 
-/* Equal finish times tie; only strictly earlier finishers rank ahead. */
+/*
+ * Classify only measured race state at the player's finish frame.
+ * Recorded finishers are ordered by finish time (equal times tie); rivals that
+ * have not yet crossed the line are ranked only when their captured route
+ * progress is strictly ahead of the player's captured finish progress.
+ */
 static inline unsigned int boonta_race_finish_position_at(
     const BoontaRaceState *state, float player_finish_seconds)
 {
@@ -614,9 +625,16 @@ static inline unsigned int boonta_race_finish_position_at(
     for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
         const unsigned int bit = 1U << i;
         const float rival_seconds = state->rival_finish_seconds[i];
-        if ((state->rival_finished_mask & bit) != 0U &&
-            isfinite(rival_seconds) && rival_seconds > 0.0f &&
-            rival_seconds < player_finish_seconds) {
+        const float rival_progress = state->rival_finish_progress[i];
+        if ((state->rival_finished_mask & bit) != 0U) {
+            if (isfinite(rival_seconds) && rival_seconds > 0.0f &&
+                rival_seconds < player_finish_seconds) {
+                ++position;
+            }
+        } else if (isfinite(state->player_finish_progress) &&
+                   state->player_finish_progress >= 0.0f &&
+                   isfinite(rival_progress) && rival_progress >= 0.0f &&
+                   rival_progress > state->player_finish_progress) {
             ++position;
         }
     }
@@ -633,6 +651,16 @@ static inline void boonta_race_session_finish_if_complete(BoontaRaceState *state
     }
 
     state->player_finish_seconds = state->race_seconds;
+    state->player_finish_progress = isfinite(state->route_progress) &&
+        state->route_progress >= 0.0f ? state->route_progress : NAN;
+    {
+        unsigned int i;
+        for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
+            state->rival_finish_progress[i] =
+                isfinite(state->rival_progress[i]) && state->rival_progress[i] >= 0.0f
+                    ? state->rival_progress[i] : NAN;
+        }
+    }
     state->finish_position = boonta_race_finish_position_at(
         state, state->player_finish_seconds);
     state->session_phase = BOONTA_RACE_SESSION_RESULTS;
@@ -716,18 +744,94 @@ static inline float boonta_rival_initial_progress(unsigned int rival_index)
     return 4.0f - boonta_rival_initial_z(rival_index);
 }
 
-/* Race target preserves each opponent's staggered start-grid offset. */
-static inline float boonta_rival_finish_distance(unsigned int rival_index,
+/* Map route-relative lateral steering onto the cursor's left/right convention. */
+static inline int boonta_route_branch_direction_from_steering(
+    float steering, float steering_deadzone)
+{
+    if (!isfinite(steering) || !isfinite(steering_deadzone) ||
+        steering_deadzone < 0.0f) {
+        return 0;
+    }
+    if (steering < -steering_deadzone) return -1;
+    if (steering > steering_deadzone) return 1;
+    return 0;
+}
+
+/* Convert normalized route-cursor state into the race's cumulative distance axis. */
+static inline int boonta_rival_progress_from_cursor_state(
+    unsigned int completed_laps, float lap_progress, float lap_distance,
+    float *progress_out)
+{
+    float progress;
+    if (progress_out != NULL) *progress_out = 0.0f;
+    if (progress_out == NULL || !isfinite(lap_progress) ||
+        lap_progress < 0.0f || lap_progress > 1.0f ||
+        !isfinite(lap_distance) || lap_distance <= 0.0f) {
+        return 0;
+    }
+    progress = ((float)completed_laps + lap_progress) * lap_distance;
+    if (!isfinite(progress) || progress < 0.0f) return 0;
+    *progress_out = progress;
+    return 1;
+}
+
+/*
+ * Advance a route cursor and its two race-space coordinates as one transaction.
+ * Work on a private cursor copy; neither the cursor nor output coordinates are
+ * committed unless movement, lap conversion and cumulative-distance checks pass.
+ */
+static inline int boonta_rival_advance_cursor_transaction(
+    BoontaRouteCursor *cursor, float distance_delta,
+    float current_route_distance, float lap_distance,
+    float *next_route_distance_out, float *next_progress_out)
+{
+    BoontaRouteCursor candidate;
+    float lap_progress = 0.0f;
+    float next_route_distance;
+    float next_progress = 0.0f;
+
+    if (next_route_distance_out != NULL) *next_route_distance_out = 0.0f;
+    if (next_progress_out != NULL) *next_progress_out = 0.0f;
+    if (cursor == NULL || next_route_distance_out == NULL ||
+        next_progress_out == NULL || !isfinite(distance_delta) ||
+        distance_delta < 0.0f || !isfinite(current_route_distance) ||
+        current_route_distance < 0.0f || !isfinite(lap_distance) ||
+        lap_distance <= 0.0f) {
+        return 0;
+    }
+
+    next_route_distance = current_route_distance + distance_delta;
+    if (!isfinite(next_route_distance)) return 0;
+
+    candidate = *cursor;
+    if (boonta_route_cursor_move(&candidate, distance_delta, NULL, 0U) !=
+            BOONTA_ROUTE_CURSOR_OK ||
+        boonta_route_cursor_lap_progress(&candidate, &lap_progress) !=
+            BOONTA_ROUTE_CURSOR_OK ||
+        !boonta_rival_progress_from_cursor_state(
+            candidate.completed_laps, lap_progress, lap_distance,
+            &next_progress)) {
+        return 0;
+    }
+
+    *cursor = candidate;
+    *next_route_distance_out = next_route_distance;
+    *next_progress_out = next_progress;
+    return 1;
+}
+
+/* Race finish goal is relative to the cursor-derived grid progress. */
+static inline float boonta_rival_finish_progress(float start_progress,
                                                   float lap_distance,
                                                   unsigned int lap_limit)
 {
-    float finish_distance;
-    if (rival_index >= BOONTA_RIVAL_COUNT || !isfinite(lap_distance) ||
-        lap_distance <= 0.0f || lap_limit == 0U) return 0.0f;
-    finish_distance = boonta_rival_initial_progress(rival_index) +
-                      lap_distance * (float)lap_limit;
-    return isfinite(finish_distance) && finish_distance > 0.0f
-        ? finish_distance : 0.0f;
+    float finish_progress;
+    if (!isfinite(start_progress) || start_progress < 0.0f ||
+        !isfinite(lap_distance) || lap_distance <= 0.0f ||
+        lap_limit == 0U) return 0.0f;
+    finish_progress = start_progress + lap_distance * (float)lap_limit;
+    return isfinite(finish_progress) && finish_progress > 0.0f
+        ? finish_progress : 0.0f;
 }
 
 static inline float boonta_rival_progress_after_frame(float progress,
@@ -765,6 +869,7 @@ static inline void boonta_race_state_reset(BoontaRaceState *state)
     if (state == 0) return;
 
     state->distance = 0.0f;
+    state->route_progress = 0.0f;
     state->lap_count = 0U;
     state->race_seconds = 0.0f;
     state->lap_seconds = 0.0f;
@@ -772,6 +877,7 @@ static inline void boonta_race_state_reset(BoontaRaceState *state)
     state->best_lap_seconds = 0.0f;
     state->lap_times_recorded_mask = 0U;
     state->player_finish_seconds = 0.0f;
+    state->player_finish_progress = 0.0f;
     state->finish_position = 0U;
     state->rival_finished_mask = 0U;
     for (i = 0U; i < BOONTA_RACE_LAP_CAPACITY; ++i) {
@@ -791,7 +897,9 @@ static inline void boonta_race_state_reset(BoontaRaceState *state)
     for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
         state->rival_z[i] = boonta_rival_initial_z(i);
         state->rival_progress[i] = boonta_rival_initial_progress(i);
+        state->rival_start_progress[i] = boonta_rival_initial_progress(i);
         state->rival_finish_seconds[i] = 0.0f;
+        state->rival_finish_progress[i] = 0.0f;
         state->rival_lateral[i] = 0.0f;
         state->rival_speed[i] = boonta_rival_initial_speed(i);
         state->rival_rivalry[i] = 0U;

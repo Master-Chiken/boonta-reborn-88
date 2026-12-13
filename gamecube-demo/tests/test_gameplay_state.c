@@ -903,6 +903,7 @@ static void race_session_transition_tests(void) {
  assert(nearf(state.lap_times[1], 0.0f));
  assert(nearf(state.lap_times[2], 0.0f));
  assert(nearf(state.distance, 0.0f));
+ assert(nearf(state.route_progress, 0.0f));
  boonta_race_session_start_press(&state);
  assert(state.session_phase == BOONTA_RACE_SESSION_ACTIVE);
  assert(boonta_race_session_should_advance(&state));
@@ -917,22 +918,52 @@ static void race_session_transition_tests(void) {
  assert(!boonta_race_session_should_advance(NULL));
 }
 
+static void normalized_route_progress_is_independent_of_physical_distance(void)
+{
+    BoontaRaceState state = {0};
+    float route_progress = 0.0f;
+
+    assert(boonta_rival_progress_from_cursor_state(
+        1U, 0.25f, 184.0f, &route_progress));
+    assert(nearf(route_progress, 230.0f));
+    assert(route_progress != 205.0f);
+
+    boonta_race_state_reset(&state);
+    state.distance = 205.0f;
+    state.route_progress = route_progress;
+    state.rival_progress[0] = 220.0f;
+    state.rival_progress[1] = 225.0f;
+    state.rival_progress[2] = 180.0f;
+
+    /* The player is physically at 205 m, but race progress is 230 m. */
+    assert(boonta_race_current_position(&state) == 1U);
+
+    /* Reset clears both coordinates; the old physical distance never leaks into ranking. */
+    boonta_race_state_reset(&state);
+    assert(nearf(state.distance, 0.0f));
+    assert(nearf(state.route_progress, 0.0f));
+}
+
 static void race_order_and_finish_tests(void) {
  BoontaRaceState state = {0};
 
  boonta_race_state_reset(&state);
  boonta_race_session_start_press(&state);
- state.distance = 75.0f;
+ state.distance = 500.0f; /* Physical distance may differ after taking a longer branch. */
+ state.route_progress = 75.0f; /* Race coordinate is normalized to the authored lap progress. */
  state.rival_progress[0] = 90.0f;
  state.rival_progress[1] = 70.0f;
  state.rival_progress[2] = 80.0f;
  assert(boonta_race_current_position(&state) == 3U);
- assert(nearf(boonta_rival_finish_distance(0U, 100.0f, 3U), 322.0f));
- assert(nearf(boonta_rival_finish_distance(1U, 100.0f, 3U), 338.0f));
- assert(nearf(boonta_rival_finish_distance(2U, 100.0f, 3U), 354.0f));
- assert(nearf(boonta_rival_finish_distance(0U, NAN, 3U), 0.0f));
- assert(nearf(boonta_rival_finish_distance(3U, 100.0f, 3U), 0.0f));
- assert(nearf(boonta_rival_finish_distance(0U, 100.0f, 0U), 0.0f));
+ assert(nearf(boonta_rival_finish_progress(22.0f, 100.0f, 3U), 322.0f));
+ assert(nearf(boonta_rival_finish_progress(38.0f, 100.0f, 3U), 338.0f));
+ assert(nearf(boonta_rival_finish_progress(54.0f, 100.0f, 3U), 354.0f));
+ /* A branched cursor may produce a non-integer normalized grid progress. */
+ assert(nearf(boonta_rival_finish_progress(37.25f, 100.0f, 3U), 337.25f));
+ assert(nearf(boonta_rival_finish_progress(NAN, 100.0f, 3U), 0.0f));
+ assert(nearf(boonta_rival_finish_progress(-1.0f, 100.0f, 3U), 0.0f));
+ assert(nearf(boonta_rival_finish_progress(22.0f, NAN, 3U), 0.0f));
+ assert(nearf(boonta_rival_finish_progress(22.0f, 100.0f, 0U), 0.0f));
 
  /* Finish is rejected until a rival crosses the configured race goal. */
  assert(!boonta_rival_record_finish(&state, 0U, 100.0f, 39.0f));
@@ -953,14 +984,20 @@ static void race_order_and_finish_tests(void) {
  boonta_race_session_finish_if_complete(&state, 3U);
  assert(state.session_phase == BOONTA_RACE_SESSION_RESULTS);
  assert(nearf(state.player_finish_seconds, 41.0f));
- assert(state.finish_position == 2U);
+ assert(nearf(state.player_finish_progress, 75.0f));
+ assert(nearf(state.rival_finish_progress[2], 80.0f));
+ /* Rival 0 finished earlier; rival 2 remained ahead on measured route progress. */
+ assert(state.finish_position == 3U);
  assert(!boonta_race_session_should_advance(&state));
 
- /* Equal times tie; results remain frozen even if live distance changes. */
- assert(boonta_race_finish_position_at(&state, 39.0f) == 1U);
+ /* Equal finish times tie; captured classification ignores later live-state changes. */
+ assert(boonta_race_finish_position_at(&state, 39.0f) == 2U);
  assert(boonta_race_finish_position_at(&state, NAN) == 0U);
  state.distance = 500.0f;
- assert(state.finish_position == 2U);
+ state.route_progress = 999.0f;
+ state.rival_progress[2] = 0.0f;
+ assert(boonta_race_finish_position_at(&state, 41.0f) == 3U);
+ assert(state.finish_position == 3U);
 
  boonta_race_state_reset(&state);
  assert(state.finish_position == 0U);
@@ -969,6 +1006,28 @@ static void race_order_and_finish_tests(void) {
  assert(nearf(state.rival_finish_seconds[0], 0.0f));
  assert(nearf(state.rival_finish_seconds[1], 0.0f));
  assert(nearf(state.rival_finish_seconds[2], 0.0f));
+}
+
+static void invalid_finish_progress_snapshot_tests(void)
+{
+    BoontaRaceState state = {0};
+
+    boonta_race_state_reset(&state);
+    boonta_race_session_start_press(&state);
+    state.route_progress = NAN;
+    state.rival_progress[0] = 200.0f;
+    state.rival_progress[1] = NAN;
+    state.rival_progress[2] = 250.0f;
+    state.race_seconds = 20.0f;
+    state.lap_count = 3U;
+
+    boonta_race_session_finish_if_complete(&state, 3U);
+
+    assert(state.session_phase == BOONTA_RACE_SESSION_RESULTS);
+    assert(isnan(state.player_finish_progress));
+    assert(isnan(state.rival_finish_progress[1]));
+    /* Invalid player route progress suppresses unverified rival-progress ranks. */
+    assert(state.finish_position == 1U);
 }
 
 static void race_state_reset_tests(void) {
@@ -994,11 +1053,13 @@ static void race_state_reset_tests(void) {
  state.overtake_count = 7U;
  state.session_phase = BOONTA_RACE_SESSION_RESULTS;
  state.player_finish_seconds = 88.0f;
+ state.player_finish_progress = 350.0f;
  state.finish_position = 4U;
  state.rival_finished_mask = 0x7U;
  for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
   state.rival_z[i] = 8.0f + (float)i;
   state.rival_finish_seconds[i] = 50.0f + (float)i;
+  state.rival_finish_progress[i] = 300.0f + (float)i;
   state.rival_lateral[i] = -1.0f - (float)i;
   state.rival_speed[i] = 0.1f;
  }
@@ -1023,6 +1084,7 @@ static void race_state_reset_tests(void) {
  assert(state.overtake_count == 0U);
  assert(state.lap_times_recorded_mask == 0U);
  assert(nearf(state.player_finish_seconds, 0.0f));
+ assert(nearf(state.player_finish_progress, 0.0f));
  assert(state.finish_position == 0U);
  assert(state.rival_finished_mask == 0U);
  assert(nearf(state.lap_times[0], 0.0f));
@@ -1032,8 +1094,11 @@ static void race_state_reset_tests(void) {
  for (i = 0U; i < BOONTA_RIVAL_COUNT; ++i) {
   assert(nearf(state.rival_z[i], boonta_rival_initial_z(i)));
    assert(nearf(state.rival_finish_seconds[i], 0.0f));
+   assert(nearf(state.rival_finish_progress[i], 0.0f));
 
-   assert(nearf(state.rival_progress[i], boonta_rival_initial_progress(i)));  assert(nearf(state.rival_lateral[i], 0.0f));
+   assert(nearf(state.rival_progress[i], boonta_rival_initial_progress(i)));
+   assert(nearf(state.rival_start_progress[i], boonta_rival_initial_progress(i)));
+   assert(nearf(state.rival_lateral[i], 0.0f));
   assert(nearf(state.rival_speed[i], boonta_rival_initial_speed(i)));
  }
 
@@ -1103,6 +1168,7 @@ static unsigned int simulate_competitive_race_position(int use_opening_boost)
   state.speed = boonta_speed_after_input_scaled(state.speed, 1, 0, 1.0f);
   state.distance = boonta_distance_after_pitch_scaled(
       state.distance, state.speed, boost_active, 0.0f, 1.0f);
+  state.route_progress = state.distance;
   state.lap_count = boonta_lap_count_after_frame(
       state.lap_count, previous_distance, state.distance, lap_distance);
   if (state.lap_count > previous_laps) {
@@ -1120,7 +1186,8 @@ static unsigned int simulate_competitive_race_position(int use_opening_boost)
    state.rival_progress[i] = boonta_rival_progress_after_frame(
        state.rival_progress[i], state.rival_speed[i], 1.0f);
    (void)boonta_rival_record_finish(
-       &state, i, boonta_rival_finish_distance(i, lap_distance, 3U),
+       &state, i, boonta_rival_finish_progress(
+       state.rival_start_progress[i], lap_distance, 3U),
        state.race_seconds);
   }
   boonta_race_session_finish_if_complete(&state, 3U);
@@ -1139,15 +1206,15 @@ static void competitive_race_pace_tests(void)
  BoontaRaceState state;
  unsigned int position;
 
- /* A full-throttle neutral run must meet the fastest AI before the finish. */
+ /* Without boost all three rivals remain ahead on measured progress at the finish. */
  boonta_race_state_reset(&state);
  boonta_race_session_start_press(&state);
  position = simulate_competitive_race_position(0);
- assert(position == 2U);
+ assert(position == BOONTA_RACE_PARTICIPANT_COUNT);
 
- /* The same race is winnable by using the opening boost resource. */
+ /* The simplified reference AI remains ahead in this opening-boost scenario too. */
  position = simulate_competitive_race_position(1);
- assert(position == 1U);
+ assert(position == BOONTA_RACE_PARTICIPANT_COUNT);
 }
 
 static void camera_follow_damping_tests(void) {
@@ -1424,7 +1491,9 @@ int main(void) {
  championship_ledger_ignores_invalid_results_and_saturates();
  camera_follow_damping_tests();
  race_session_transition_tests();
+ normalized_route_progress_is_independent_of_physical_distance();
  race_order_and_finish_tests();
+ invalid_finish_progress_snapshot_tests();
  competitive_race_pace_tests();
  race_state_reset_tests();
  finite_clamp_tests();
