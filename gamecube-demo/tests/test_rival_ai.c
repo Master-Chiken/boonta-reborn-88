@@ -492,8 +492,9 @@ static void rival_route_progress_finishes_independently_and_resets(void)
         const float recorded = race.rival_finish_seconds[rival];
         assert(recorded > 0.0f);
         assert(!boonta_rival_record_finish(&race, rival,
-            boonta_rival_finish_distance(
-                rival, sampler.total_length, BOONTA_RACE_LAP_CAPACITY),
+            boonta_rival_finish_progress(
+                race.rival_start_progress[rival], sampler.total_length,
+                BOONTA_RACE_LAP_CAPACITY),
             recorded + 1.0f));
         assert(nearf_ai(race.rival_finish_seconds[rival], recorded));
     }
