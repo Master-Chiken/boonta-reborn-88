@@ -955,12 +955,15 @@ static void race_order_and_finish_tests(void) {
  state.rival_progress[1] = 70.0f;
  state.rival_progress[2] = 80.0f;
  assert(boonta_race_current_position(&state) == 3U);
- assert(nearf(boonta_rival_finish_distance(0U, 100.0f, 3U), 322.0f));
- assert(nearf(boonta_rival_finish_distance(1U, 100.0f, 3U), 338.0f));
- assert(nearf(boonta_rival_finish_distance(2U, 100.0f, 3U), 354.0f));
- assert(nearf(boonta_rival_finish_distance(0U, NAN, 3U), 0.0f));
- assert(nearf(boonta_rival_finish_distance(3U, 100.0f, 3U), 0.0f));
- assert(nearf(boonta_rival_finish_distance(0U, 100.0f, 0U), 0.0f));
+ assert(nearf(boonta_rival_finish_progress(22.0f, 100.0f, 3U), 322.0f));
+ assert(nearf(boonta_rival_finish_progress(38.0f, 100.0f, 3U), 338.0f));
+ assert(nearf(boonta_rival_finish_progress(54.0f, 100.0f, 3U), 354.0f));
+ /* A branched cursor may produce a non-integer normalized grid progress. */
+ assert(nearf(boonta_rival_finish_progress(37.25f, 100.0f, 3U), 337.25f));
+ assert(nearf(boonta_rival_finish_progress(NAN, 100.0f, 3U), 0.0f));
+ assert(nearf(boonta_rival_finish_progress(-1.0f, 100.0f, 3U), 0.0f));
+ assert(nearf(boonta_rival_finish_progress(22.0f, NAN, 3U), 0.0f));
+ assert(nearf(boonta_rival_finish_progress(22.0f, 100.0f, 0U), 0.0f));
 
  /* Finish is rejected until a rival crosses the configured race goal. */
  assert(!boonta_rival_record_finish(&state, 0U, 100.0f, 39.0f));
@@ -1061,7 +1064,8 @@ static void race_state_reset_tests(void) {
   assert(nearf(state.rival_z[i], boonta_rival_initial_z(i)));
    assert(nearf(state.rival_finish_seconds[i], 0.0f));
 
-   assert(nearf(state.rival_progress[i], boonta_rival_initial_progress(i)));  assert(nearf(state.rival_lateral[i], 0.0f));
+   assert(nearf(state.rival_progress[i], boonta_rival_initial_progress(i)));
+   assert(nearf(state.rival_start_progress[i], boonta_rival_initial_progress(i)));  assert(nearf(state.rival_lateral[i], 0.0f));
   assert(nearf(state.rival_speed[i], boonta_rival_initial_speed(i)));
  }
 
