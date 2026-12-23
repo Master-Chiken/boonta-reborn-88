@@ -353,3 +353,20 @@ Workflow [#46481494052](https://github.com/Master-Chiken/boonta-reborn-88/action
 - No original Racer generated functions, scheduler, GX renderer, RSP microcode, audio, controller input, or physical Wii/GameCube hardware has been tested.
 
 The next engineering gate is to integrate the resolver at the N64 memory-hook boundary and audit every helper that directly derives a host pointer from an N64 address. Keep the current reference tests as the acceptance contract. Do not start the GX renderer or full runtime bring-up until those call sites and the reverse heap mapping use the segmented memory context.
+
+## Repository integration status — 2026-12-23
+
+The audit and PowerPC feasibility material originally reviewed in PR #463 has been consolidated into PR #464, which now targets `main` directly. The consolidated pull request contains the 36-file cumulative diff; its head remains the same probe implementation plus the audit history.
+
+The exact prior PowerPC/Dolphin workflow on head `762a39a2e3ce24d9dc2de257a814761de6d7d202` passed all three jobs on 2026-12-03:
+- Host tests for the big-endian memory contract: PASS.
+- GameCube/Wii pinned ABI compile with the portable multiply fallback: PASS.
+- Standalone GameCube probe DOL in Dolphin reached `probe_pass_marker`: PASS.
+
+After PR #464 was retargeted from the audit branch to `main` on 2026-12-23, the trusted source-import path guard started as workflow run [#51399108693](https://github.com/Master-Chicken/boonta-reborn-88/actions/runs/51399108693) but ended with `startup_failure` and created no job. That run does not constitute a policy pass or a policy failure. Fresh checks on the consolidated base are required before merge.
+
+This remains a feasibility probe, not production integration:
+- The checked memory, DMA, RSP task-queue and fault-scope code remains clean-room reference/test code.
+- Pinned N64Recomp/N64ModernRuntime and the original Racer generated code have not been patched to use these adapters.
+- The standalone GameCube DOL is only a memory/ABI probe; it does not boot Star Wars: Episode I – Racer.
+- Physical Wii/GameCube testing and the original-game emulator acceptance protocol in issue #459 remain NOT TESTED.
