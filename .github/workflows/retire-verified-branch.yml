@@ -25,7 +25,6 @@ on:
           - fix/queued-task-pr-resume-20261117
           - gameplay/normalized-player-route-progress-20261120
           - gameplay/per-course-rival-route-cursors-20261120
-          - gameplay/playable-fork-run-course-20261120
           - gameplay/rival-branch-geometry-regression-20261120
           - gameplay/rival-route-cursors-20261117
           - security/enforce-task-write-scope-20261116
@@ -115,7 +114,6 @@ jobs:
             "fix/queued-task-pr-resume-20261117") PINNED_SHA="6726b0d8aa34b5107f46f4755e37d44eda8625cb" ;;
             "gameplay/normalized-player-route-progress-20261120") PINNED_SHA="19beab26f7274b8c473be4172d8f62b8b5ae7c73" ;;
             "gameplay/per-course-rival-route-cursors-20261120") PINNED_SHA="3c2da3c3be233e72581e38b27f3e60bae17d3c9b" ;;
-            "gameplay/playable-fork-run-course-20261120") PINNED_SHA="25bf689431074cd6278d826b71a46b7d636d8a63" ;;
             "gameplay/rival-branch-geometry-regression-20261120") PINNED_SHA="e13c31d55efcba3c98e689ca7235c65a8b0f7ba9" ;;
             "gameplay/rival-route-cursors-20261117") PINNED_SHA="ff5cdd59244deae763b10ae6516358754a9344c4" ;;
             "security/enforce-task-write-scope-20261116") PINNED_SHA="f52d7fc1d9d07cda8594cb977b455fe1ea2ff651" ;;
