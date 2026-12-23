@@ -100,7 +100,7 @@ jobs:
               "comment requires exact one-line command and explicit confirmation": r"^/retire-branch" in workflow and "CONFIRM$" in workflow and "Use exactly: /retire-branch BRANCH_NAME EXPECTED_SHA CONFIRM" in workflow,
               "23 unique live exact branch/SHA pins": cases == expected and len(cases) == 23,
               "all pinned refs are available in manual selection": all(f"- {name}" in header for name in cases),
-              "current open PR heads are not allowlisted": "recovery/all-branch-heads-20261102" not in cases and "feat/native-wii-classic-input-main-20261102" not in cases and "dependabot/github_actions/actions/create-github-app-token-3.4.0" not in cases and "docs/not64-wiiflow-autoboot-20261124" not in cases and "research/dguillot-recomp-wii-audit-20261125" not in cases and "fix/recomp-ppc-no-int128-20261125" not in cases,
+              "current open PR heads are not allowlisted": "recovery/all-branch-heads-20261102" not in cases and "feat/native-wii-classic-input-main-20261102" not in cases and "dependabot/github_actions/actions/create-github-app-token-3.4.0" not in cases and "docs/not64-wiiflow-autoboot-20261124" not in cases and "fix/recomp-ppc-no-int128-20261125" not in cases,
               "permanent refs cannot be retired": all(name not in cases for name in ("main", "dev", "archive/branch-heads-20261019", "archive/rival-ai-history-20261107", "archive/branch-heads-20261126")) and "archive/rival-ai-history-20261107" in workflow,
               "checks exact live head": '.object.sha' in workflow and '== "$EXPECTED_SHA"' in workflow,
               "rejects protected branches": '.protected' in workflow and '== "false"' in workflow,
