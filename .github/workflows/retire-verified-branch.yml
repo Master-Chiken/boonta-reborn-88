@@ -23,6 +23,7 @@ on:
           - fix/groq-dispatch-origin-guard-20261118
           - fix/patch-cycle-review-lock-20261120
           - fix/queued-task-pr-resume-20261117
+          - research/dguillot-recomp-wii-audit-20261125
           - gameplay/normalized-player-route-progress-20261120
           - gameplay/per-course-rival-route-cursors-20261120
           - gameplay/rival-branch-geometry-regression-20261120
@@ -112,6 +113,7 @@ jobs:
             "fix/groq-dispatch-origin-guard-20261118") PINNED_SHA="e0b63c1eb0ebdd9a6e433c2603e69af41ac2bdb0" ;;
             "fix/patch-cycle-review-lock-20261120") PINNED_SHA="28960c7fc029f91f2637991e9d4d83113e77673a" ;;
             "fix/queued-task-pr-resume-20261117") PINNED_SHA="6726b0d8aa34b5107f46f4755e37d44eda8625cb" ;;
+            "research/dguillot-recomp-wii-audit-20261125") PINNED_SHA="06848e714ee8c4f054f20b579ff3b64d162543d9" ;;
             "gameplay/normalized-player-route-progress-20261120") PINNED_SHA="19beab26f7274b8c473be4172d8f62b8b5ae7c73" ;;
             "gameplay/per-course-rival-route-cursors-20261120") PINNED_SHA="3c2da3c3be233e72581e38b27f3e60bae17d3c9b" ;;
             "gameplay/rival-branch-geometry-regression-20261120") PINNED_SHA="e13c31d55efcba3c98e689ca7235c65a8b0f7ba9" ;;
