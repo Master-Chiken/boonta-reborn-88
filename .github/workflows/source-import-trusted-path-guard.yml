@@ -16,7 +16,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: trusted-source-import-path-guard-${{ github.event.pull_request.number || inputs.pull_request_number || github.run_id }}
+  group: trusted-source-import-path-guard-${{ github.event.pull_request.number || github.event.inputs.pull_request_number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -37,7 +37,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pull_request_number }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pull_request_number }}
         run: |
           set -euo pipefail
           case "$PR_NUMBER" in
