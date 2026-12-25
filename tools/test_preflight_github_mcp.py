@@ -24,6 +24,7 @@ def response_lines(
     include_initialize: bool = True,
     shutdown_error: bool = False,
     resource_response: bool = True,
+    resource_link_response: bool = False,
     extra_tools: tuple[str, ...] = (),
     schema_overrides: dict[str, dict] | None = None,
 ) -> str:
@@ -122,24 +123,46 @@ def response_lines(
             if malformed_json
             else ('{"schema_version": 2}' if marker else '{"schema_version": 1}')
         )
-        content = (
-            [
+        resource_uri = "repo://Master-Chiken/boonta-reborn-88/refs/heads/main/contents/docs/automation/task-ledger-summary.json"
+        if resource_link_response:
+            content = [
                 {"type": "text", "text": "successfully downloaded text file"},
                 {
-                    "type": "resource",
-                    "resource": {
-                        "uri": "repo://Master-Chiken/boonta-reborn-88/refs/heads/main/docs/automation/task-ledger-summary.json",
-                        "mimeType": "application/json",
-                        "text": text,
-                    },
+                    "type": "resource_link",
+                    "uri": resource_uri,
+                    "mimeType": "application/json",
+                    "name": "task-ledger-summary.json",
                 },
             ]
-            if resource_response
-            else [{"type": "text", "text": text}]
-        )
-        messages.append(
-            {"jsonrpc": "2.0", "id": 3, "result": {"content": content}}
-        )
+            messages.append({"jsonrpc": "2.0", "id": 3, "result": {"content": content}})
+            messages.append(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "result": {
+                        "contents": [{"uri": resource_uri, "mimeType": "application/json", "text": text}]
+                    },
+                }
+            )
+        else:
+            content = (
+                [
+                    {"type": "text", "text": "successfully downloaded text file"},
+                    {
+                        "type": "resource",
+                        "resource": {
+                            "uri": resource_uri,
+                            "mimeType": "application/json",
+                            "text": text,
+                        },
+                    },
+                ]
+                if resource_response
+                else [{"type": "text", "text": text}]
+            )
+            messages.append(
+                {"jsonrpc": "2.0", "id": 3, "result": {"content": content}}
+            )
     rendered = "\n".join(json.dumps(item) for item in messages) + "\n"
     if shutdown_error:
         rendered += "error running server: server is closing: EOF\n"
@@ -365,6 +388,20 @@ class GitHubMcpPreflightTests(unittest.TestCase):
         self.assertIn("get_file_contents tool returned isError", errors)
         self.assertIn("permission denied for [REDACTED]", errors)
         self.assertNotIn("unit-test-token", errors)
+
+    def test_resource_link_is_read_via_resources_read(self) -> None:
+        code, output, errors, process = self.invoke(
+            stdout=response_lines(resource_link_response=True)
+        )
+        self.assertEqual(code, 0, errors)
+        self.assertIn("read-only get_file_contents call passed", output)
+        requests = [json.loads(line) for line in process.stdin.data.splitlines()]
+        resource_reads = [item for item in requests if item.get("method") == "resources/read"]
+        self.assertEqual(len(resource_reads), 1)
+        self.assertEqual(
+            resource_reads[0]["params"]["uri"],
+            "repo://Master-Chiken/boonta-reborn-88/refs/heads/main/contents/docs/automation/task-ledger-summary.json",
+        )
 
     def test_legacy_plain_text_content_is_supported(self) -> None:
         code, output, errors, _ = self.invoke(stdout=response_lines(resource_response=False))
