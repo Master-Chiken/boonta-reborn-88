@@ -345,6 +345,7 @@ def main() -> int:
         text_parts: list[str] = []
         resource_text_parts: list[str] = []
         json_resource_parts: list[str] = []
+        resource_uris: list[str] = []
         for item in read_content:
             if not isinstance(item, dict):
                 continue
@@ -352,13 +353,21 @@ def main() -> int:
                 text_parts.append(item["text"])
             elif item.get("type") == "resource":
                 resource = item.get("resource")
-                if isinstance(resource, dict) and isinstance(resource.get("text"), str):
-                    resource_text_parts.append(resource["text"])
-                    mime_type = resource.get("mimeType", "")
-                    if mime_type == "application/json" or (
-                        isinstance(mime_type, str) and mime_type.endswith("+json")
-                    ):
-                        json_resource_parts.append(resource["text"])
+                if isinstance(resource, dict):
+                    uri = resource.get("uri")
+                    if isinstance(uri, str) and uri:
+                        resource_uris.append(uri)
+                    if isinstance(resource.get("text"), str):
+                        resource_text_parts.append(resource["text"])
+                        mime_type = resource.get("mimeType", "")
+                        if mime_type == "application/json" or (
+                            isinstance(mime_type, str) and mime_type.endswith("+json")
+                        ):
+                            json_resource_parts.append(resource["text"])
+            elif item.get("type") == "resource_link":
+                uri = item.get("uri")
+                if isinstance(uri, str) and uri:
+                    resource_uris.append(uri)
         if not isinstance(read_result, dict):
             raise RuntimeError("GitHub MCP read-only call returned an invalid result envelope")
         if read_result.get("isError") is True:
@@ -367,8 +376,41 @@ def main() -> int:
                 "GitHub MCP get_file_contents tool returned isError"
                 + (": " + detail if detail else "")
             )
-        # Prefer the actual JSON resource over any informational text emitted
-        # alongside it. Keep the legacy text-only response path for compatibility.
+        # Some MCP transports expose large text files as resource links instead
+        # of embedding the body. Read only the exact repo URI returned for this
+        # allowlisted file, then validate the returned JSON as usual.
+        if not json_resource_parts and not resource_text_parts and resource_uris:
+            resource_uri = resource_uris[0]
+            expected_prefix = f"repo://{OWNER}/{REPOSITORY}/"
+            if not resource_uri.startswith(expected_prefix) or not resource_uri.endswith(READ_PATH):
+                raise RuntimeError("GitHub MCP returned a resource URI outside the approved task-ledger path")
+            _send(
+                process,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "resources/read",
+                    "params": {"uri": resource_uri},
+                },
+            )
+            resource_response = _await_response(messages, 4, deadline, diagnostics)
+            if "error" in resource_response:
+                detail = _safe_error_detail(resource_response.get("error"), token)
+                raise RuntimeError("GitHub MCP resources/read failed" + (": " + detail if detail else ""))
+            resource_result = resource_response.get("result")
+            resource_contents = resource_result.get("contents", []) if isinstance(resource_result, dict) else []
+            if not isinstance(resource_contents, list):
+                raise RuntimeError("GitHub MCP resources/read returned an invalid contents envelope")
+            for item in resource_contents:
+                if isinstance(item, dict) and isinstance(item.get("text"), str):
+                    resource_text_parts.append(item["text"])
+                    mime_type = item.get("mimeType", "")
+                    if mime_type == "application/json" or (
+                        isinstance(mime_type, str) and mime_type.endswith("+json")
+                    ):
+                        json_resource_parts.append(item["text"])
+        # Prefer the actual JSON resource over informational status text.
+        # Keep the legacy text-only response path for older server versions.
         candidate_parts = json_resource_parts or resource_text_parts or text_parts
         read_text = "\n".join(candidate_parts)
         try:
@@ -380,8 +422,8 @@ def main() -> int:
 
         # Only close stdin after all expected responses have been received. The
         # pinned Go SDK reports "server is closing: EOF" with exit 1 on normal
-        # stdio EOF teardown; that shutdown result is safe only after id 1, 2
-        # and 3 have all been received and validated above.
+        # stdio EOF teardown; that shutdown result is safe only after ids 1, 2, 3
+        # and, if a resource link was returned, 4 have been received and validated above.
         assert process.stdin is not None
         process.stdin.close()
         exit_code = process.wait(timeout=10)
