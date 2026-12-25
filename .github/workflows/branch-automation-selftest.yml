@@ -56,8 +56,26 @@ jobs:
             .github/workflows/boonta-autonomous-readiness.yml \
             .github/workflows/boonta-autonomous-loop.yml \
             .github/workflows/ci-failure-triage.yml \
+            .github/workflows/source-import-trusted-path-guard.yml \
             .github/workflows/branch-automation-selftest.yml
 
+      - name: Validate trusted path guard multi-event contexts (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<PY
+          from pathlib import Path
+
+          workflow = Path(".github/workflows/source-import-trusted-path-guard.yml").read_text(encoding="utf-8")
+          assert "pull_request_target:" in workflow
+          assert "workflow_dispatch:" in workflow
+          assert workflow.count("github.event.inputs.pull_request_number") == 2
+          assert "inputs.pull_request_number" not in workflow.replace("github.event.inputs.pull_request_number", "")
+          assert "github.event.pull_request.number || github.event.inputs.pull_request_number || github.run_id" in workflow
+          assert "PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pull_request_number }}" in workflow
+          assert "contents: read" in workflow and "pull-requests: read" in workflow
+          print("PASS: multi-event workflow uses event-scoped dispatch inputs and read-only permissions")
+          PY
       - name: Compile embedded Python scripts without executing network operations
         shell: bash
         run: |
