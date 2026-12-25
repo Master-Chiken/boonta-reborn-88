@@ -43,7 +43,7 @@ jobs:
             .github/workflows/source-import-trusted-path-guard.yml \
             .github/workflows/branch-automation-selftest.yml
 
-      - name: Validate trusted path guard multi-event contexts (offline)
+      - name: Validate trusted path guard pull-request-only context (offline)
         shell: bash
         run: |
           set -euo pipefail
@@ -52,14 +52,17 @@ jobs:
 
           workflow = Path(".github/workflows/source-import-trusted-path-guard.yml").read_text(encoding="utf-8")
           assert "pull_request_target:" in workflow
-          assert "workflow_dispatch:" in workflow
-          assert workflow.count("github.event.inputs.pull_request_number") == 2
-          assert "inputs.pull_request_number" not in workflow.replace("github.event.inputs.pull_request_number", "")
-          assert "github.event.pull_request.number || github.event.inputs.pull_request_number || github.run_id" in workflow
+          assert "workflow_dispatch:" not in workflow
+          assert "inputs" not in workflow
+          assert "concurrency:" not in workflow
+          assert workflow.count("github.event.pull_request.number") == 1
           assert "PR_NUMBER:" in workflow
+          assert "ref: main" in workflow
+          assert "persist-credentials: false" in workflow
           assert "contents: read" in workflow and "pull-requests: read" in workflow
-          print("PASS: multi-event workflow uses event-scoped dispatch inputs and read-only permissions")
+          print("PASS: trusted path guard is PR-only, uses the PR event number, and reads only trusted main policy")
           PY
+
       - name: Exercise resume-mode GitHub MCP allow-list with read-only credentials
         env:
           GITHUB_PERSONAL_ACCESS_TOKEN: ${{ github.token }}
