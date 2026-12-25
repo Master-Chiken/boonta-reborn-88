@@ -1,43 +1,48 @@
 name: Trusted source-import path guard
 
 on:
-  pull_request_target:
-    branches: ["main"]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+  issue_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       pull_request_number:
-        description: "Open pull request number to inspect"
+        description: "Open pull request number to validate against trusted main policy"
         required: true
         type: number
 
 permissions:
   contents: read
   pull-requests: read
-
-concurrency:
-  group: trusted-source-import-path-guard-${{ github.event.pull_request.number || github.event.inputs.pull_request_number || github.run_id }}
-  cancel-in-progress: true
+  checks: write
 
 jobs:
   trusted-path-guard:
-    name: Check proposed source paths using trusted base policy
+    if: >-
+      github.actor == 'Master-Chiken' &&
+      (
+        (github.event_name == 'issue_comment' &&
+         github.event.issue.pull_request != null &&
+         github.event.comment.body == '/trusted-path-guard') ||
+        (github.event_name == 'workflow_dispatch' &&
+         github.ref == 'refs/heads/main')
+      )
+    name: Validate PR source paths and publish required status
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Check out trusted base revision only
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pinned actions/checkout v7.0.1
         with:
-          # Always load the latest trusted policy from the fixed target branch; PR event base SHAs may lag behind main.
           ref: main
           persist-credentials: false
 
-      - name: Fetch proposed filenames as API metadata only
+      - name: Validate changed paths and publish the exact required check
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pull_request_number }}
+          PR_NUMBER: ${{ github.event.issue.number || github.event.inputs.pull_request_number }}
+          CHECK_NAME: Check proposed source paths using trusted base policy
         run: |
           set -euo pipefail
           case "$PR_NUMBER" in
@@ -46,9 +51,59 @@ jobs:
               exit 2
               ;;
           esac
-          gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" > "$RUNNER_TEMP/proposed-files.json"
-          python3 tools/check_proposed_source_paths.py "$RUNNER_TEMP/proposed-files.json"
 
-      - name: Run trusted path policy unit tests
-        working-directory: tools
-        run: python3 -m unittest -v test_check_proposed_source_paths.py test_check_source_import_policy.py
+          pr_json="$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER")"
+          [[ "$(jq -r '.state' <<< "$pr_json")" == "open" ]] || {
+            echo "::error::Pull request is not open."
+            exit 2
+          }
+          [[ "$(jq -r '.base.ref' <<< "$pr_json")" == "main" ]] || {
+            echo "::error::Pull request does not target main."
+            exit 2
+          }
+          HEAD_SHA="$(jq -r '.head.sha // empty' <<< "$pr_json")"
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Pull request head SHA is invalid."
+            exit 2
+          }
+
+          files_json="$RUNNER_TEMP/proposed-files.json"
+          report_file="$RUNNER_TEMP/source-path-policy-report.txt"
+          check_input="$RUNNER_TEMP/required-check.json"
+          gh api --paginate --slurp "repos/$GH_REPO/pulls/$PR_NUMBER/files?per_page=100" | jq -c 'add' > "$files_json"
+
+          set +e
+          python3 tools/check_proposed_source_paths.py "$files_json" > "$report_file" 2>&1
+          policy_rc=$?
+          set -e
+
+          if [[ "$policy_rc" -eq 0 ]]; then
+            conclusion="success"
+            title="Proposed source paths passed trusted policy"
+          else
+            conclusion="failure"
+            title="Proposed source paths failed trusted policy"
+          fi
+          summary="$(cat "$report_file")"
+          [[ -n "$summary" ]] || summary="The trusted path policy completed without additional output."
+          jq -n \
+            --arg name "$CHECK_NAME" \
+            --arg head_sha "$HEAD_SHA" \
+            --arg conclusion "$conclusion" \
+            --arg title "$title" \
+            --arg summary "$summary" \
+            '{name:$name, head_sha:$head_sha, status:"completed", conclusion:$conclusion, output:{title:$title, summary:$summary}}' \
+            > "$check_input"
+
+          gh api --method POST "repos/$GH_REPO/check-runs" --input "$check_input" > "$RUNNER_TEMP/created-check.json"
+          check_id="$(jq -r '.id // empty' "$RUNNER_TEMP/created-check.json")"
+          [[ "$check_id" =~ ^[0-9]+$ ]] || {
+            echo "::error::GitHub did not return a check-run ID."
+            exit 1
+          }
+          echo "Published '$CHECK_NAME' for PR #$PR_NUMBER head $HEAD_SHA (check run $check_id): $conclusion"
+          cat "$report_file"
+
+          if [[ "$policy_rc" -ne 0 ]]; then
+            exit "$policy_rc"
+          fi

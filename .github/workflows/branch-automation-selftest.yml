@@ -43,7 +43,7 @@ jobs:
             .github/workflows/source-import-trusted-path-guard.yml \
             .github/workflows/branch-automation-selftest.yml
 
-      - name: Validate trusted path guard multi-event contexts (offline)
+      - name: Validate owner-triggered trusted path check (offline)
         shell: bash
         run: |
           set -euo pipefail
@@ -51,15 +51,21 @@ jobs:
           from pathlib import Path
 
           workflow = Path(".github/workflows/source-import-trusted-path-guard.yml").read_text(encoding="utf-8")
-          assert "pull_request_target:" in workflow
-          assert "workflow_dispatch:" in workflow
-          assert workflow.count("github.event.inputs.pull_request_number") == 2
-          assert "inputs.pull_request_number" not in workflow.replace("github.event.inputs.pull_request_number", "")
-          assert "github.event.pull_request.number || github.event.inputs.pull_request_number || github.run_id" in workflow
-          assert "PR_NUMBER:" in workflow
-          assert "contents: read" in workflow and "pull-requests: read" in workflow
-          print("PASS: multi-event workflow uses event-scoped dispatch inputs and read-only permissions")
+          assert "issue_comment:" in workflow and "workflow_dispatch:" in workflow
+          assert "pull_request_target:" not in workflow and "pull_request:" not in workflow
+          assert "github.actor == 'Master-Chiken'" in workflow
+          assert "github.event.comment.body == '/trusted-path-guard'" in workflow
+          assert "github.event.issue.number || github.event.inputs.pull_request_number" in workflow
+          assert "checks: write" in workflow
+          assert "Check proposed source paths using trusted base policy" in workflow
+          assert "check-runs" in workflow
+          assert "python3 tools/check_proposed_source_paths.py" in workflow
+          assert "ref: main" in workflow and "persist-credentials: false" in workflow
+          assert "pull-requests: read" in workflow and "contents: read" in workflow
+          assert "github.event.pull_request.head.sha" not in workflow
+          print("PASS: owner-only issue-comment/dispatch workflow checks filenames from trusted main and publishes the required PR check")
           PY
+
       - name: Exercise resume-mode GitHub MCP allow-list with read-only credentials
         env:
           GITHUB_PERSONAL_ACCESS_TOKEN: ${{ github.token }}
