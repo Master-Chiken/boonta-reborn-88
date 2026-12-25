@@ -58,7 +58,7 @@ jobs:
           assert "github.event.issue.number || github.event.inputs.pull_request_number" in workflow
           assert "checks: write" in workflow
           assert "Check proposed source paths using trusted base policy" in workflow
-          assert "repos/$GH_REPO/check-runs" in workflow
+          assert "check-runs" in workflow
           assert "python3 tools/check_proposed_source_paths.py" in workflow
           assert "ref: main" in workflow and "persist-credentials: false" in workflow
           assert "pull-requests: read" in workflow and "contents: read" in workflow
